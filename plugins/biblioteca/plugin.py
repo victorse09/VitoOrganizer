@@ -472,6 +472,7 @@ class BibRightView(QWidget):
         self.lbl_assigned_elements.setStyleSheet("color: #111; font-size: 12px; border: none; background: transparent;")
         af_layout.addWidget(self.lbl_assigned_elements)
         d_layout.addWidget(self.asgn_frame)
+        d_layout.addStretch()
 
         self.scroll_detail.setWidget(self.detail_container)
         self.stack.addWidget(self.scroll_detail)
@@ -517,9 +518,14 @@ class BibRightView(QWidget):
 
         clean_type_str = item.get('type', '').replace("🖼️ ", "").replace("💻 ", "").replace("📄 ", "").replace("📖 ", "")
         is_media_or_soft = clean_type_str in ('Imágenes', 'Software', 'Software / Firmware / Drivers')
+
+        bookmarks = item.get('bookmarks', [])
+        articles = item.get('articles', [])
+        show_bookmarks = bool(bookmarks) and not is_doki and not is_media_or_soft
+        show_articles = bool(articles) and not is_doki and not is_media_or_soft
         
-        self.card_bookmarks.setVisible(not is_doki and not is_media_or_soft)
-        self.card_articles.setVisible(not is_doki and not is_media_or_soft)
+        self.card_bookmarks.setVisible(show_bookmarks)
+        self.card_articles.setVisible(show_articles)
 
         # Previsualización
         if is_doki and os.path.exists(full_path):
@@ -566,11 +572,7 @@ class BibRightView(QWidget):
             c = self.bookmarks_container.takeAt(0)
             if c.widget(): c.widget().deleteLater()
 
-        bookmarks = item.get('bookmarks', [])
-        if not bookmarks:
-            lbl_no_bm = QLabel("<span style='color:#777; font-style:italic;'>No hay marcadores guardados en este documento.</span>")
-            self.bookmarks_container.addWidget(lbl_no_bm)
-        else:
+        if show_bookmarks:
             for bm in bookmarks:
                 p_num = bm.get('page', 1)
                 bm_btn = QPushButton(f" Pág. {p_num}: {bm.get('title', 'Marcador')}  ({bm.get('date', '')})")
@@ -587,11 +589,7 @@ class BibRightView(QWidget):
             c = self.articles_container.takeAt(0)
             if c.widget(): c.widget().deleteLater()
 
-        articles = item.get('articles', [])
-        if not articles:
-            lbl_no_art = QLabel("<span style='color:#777; font-style:italic;'>No hay artículos extraídos aún.</span>")
-            self.articles_container.addWidget(lbl_no_art)
-        else:
+        if show_articles:
             for art in articles:
                 art_frame = QFrame()
                 art_frame.setStyleSheet("background-color: #FBE9E7; border: 1px solid #FFCCBC; border-radius: 4px; padding: 4px;")

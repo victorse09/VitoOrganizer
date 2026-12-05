@@ -57,6 +57,7 @@ class GastosSidebar(QWidget):
     manage_budgets_clicked = pyqtSignal()
     manage_accounts_clicked = pyqtSignal()
     settings_clicked = pyqtSignal()
+    chart_clicked = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -153,14 +154,30 @@ class GastosSidebar(QWidget):
         layout.addWidget(btn_cat)
         layout.addWidget(btn_bud)
 
-        # Settings
+        # Settings & Chart
+        icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
         b_layout = QHBoxLayout()
+        b_layout.setContentsMargins(0, 0, 0, 0)
+        b_layout.setSpacing(4)
+
         self.btn_set = QPushButton()
-        self.btn_set.setIcon(QIcon(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons', 'settings.svg')))
+        self.btn_set.setIcon(QIcon(os.path.join(icons_dir, 'settings.svg')))
         self.btn_set.setFixedSize(32, 32)
+        self.btn_set.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_set.setToolTip("Configurar Gastos")
         self.btn_set.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 4px; } QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }")
         self.btn_set.clicked.connect(self.settings_clicked.emit)
         b_layout.addWidget(self.btn_set, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.btn_chart = QPushButton()
+        self.btn_chart.setIcon(QIcon(os.path.join(icons_dir, 'chart.svg')))
+        self.btn_chart.setFixedSize(32, 32)
+        self.btn_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_chart.setToolTip("Ver Gráfico de Contenido")
+        self.btn_chart.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 4px; } QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }")
+        self.btn_chart.clicked.connect(self.chart_clicked.emit)
+        b_layout.addWidget(self.btn_chart, alignment=Qt.AlignmentFlag.AlignLeft)
+
         b_layout.addStretch()
         layout.addLayout(b_layout)
 
@@ -484,6 +501,7 @@ class GastosPlugin(PluginBase):
         self._sidebar.manage_budgets_clicked.connect(self._on_manage_budgets)
         self._sidebar.manage_accounts_clicked.connect(self._on_manage_accounts)
         self._sidebar.settings_clicked.connect(self._on_settings)
+        self._sidebar.chart_clicked.connect(lambda: self.show_storage_chart(self._sidebar))
         
         self._left_page.edit_item_requested.connect(self._on_edit_transaction)
         self._left_page.pagination_changed.connect(self.page_changed.emit)
@@ -499,6 +517,7 @@ class GastosPlugin(PluginBase):
     def create_right_page(self): return self._right_page
 
     def load_data(self, agenda_path):
+        self.set_agenda_path(agenda_path)
         data_path = DataStore.get_plugin_data_path(agenda_path, self.get_id())
         loaded = DataStore.load(data_path)
         if loaded:

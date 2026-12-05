@@ -20,7 +20,10 @@ class InstructionsDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("📖 Centro de Ayuda e Instrucciones de Uso - Vito Organizer")
+        self.icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources', 'icons')
+        self.setWindowTitle("Centro de Ayuda e Instrucciones de Uso - Vito Organizer")
+        if os.path.exists(os.path.join(self.icons_dir, 'library.svg')):
+            self.setWindowIcon(QIcon(os.path.join(self.icons_dir, 'library.svg')))
         self.resize(900, 600)
         self.setMinimumSize(750, 480)
         self.setStyleSheet("""
@@ -37,6 +40,11 @@ class InstructionsDialog(QDialog):
         """)
         self._setup_ui()
 
+    def _svg(self, icon_name: str, size: int = 16) -> str:
+        """Retorna una etiqueta <img> con el icono SVG indicado."""
+        p = os.path.join(self.icons_dir, icon_name)
+        return f"<img src='{p}' width='{size}' height='{size}'>"
+
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -46,8 +54,8 @@ class InstructionsDialog(QDialog):
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
 
-        icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources', 'icons')
-        lib_img = f"<img src='{os.path.join(icons_dir, 'library.svg')}' width='22' height='22'>"
+        icons_dir = self.icons_dir
+        lib_img = self._svg('library.svg', 22)
         title = QLabel(f"{lib_img} <b>Centro de Ayuda e Instrucciones de Uso</b> <span style='color:#a6adc8; font-size:12px;'>v{APP_VERSION}</span>")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         title.setStyleSheet("color: #f9e2af;")
@@ -55,7 +63,10 @@ class InstructionsDialog(QDialog):
 
         # Buscador interactivo
         self.txt_search = QLineEdit()
-        self.txt_search.setPlaceholderText("🔍 Buscar en las instrucciones...")
+        search_ico = os.path.join(icons_dir, 'search.svg')
+        if os.path.exists(search_ico):
+            self.txt_search.addAction(QIcon(search_ico), QLineEdit.ActionPosition.LeadingPosition)
+        self.txt_search.setPlaceholderText("Buscar en las instrucciones...")
         self.txt_search.setFixedWidth(260)
         self.txt_search.textChanged.connect(self._on_search_changed)
         hdr.addWidget(self.txt_search)
@@ -68,34 +79,40 @@ class InstructionsDialog(QDialog):
         # Menú lateral de temas
         self.list_topics = QListWidget()
         self.list_topics.setFixedWidth(240)
+        self.list_topics.setIconSize(QSize(18, 18))
         
         # Visor HTML
         self.browser = QTextBrowser()
         self.browser.setOpenExternalLinks(True)
 
-        # Contenido por temas
-        self.topics = [
-            ("📖 Conceptos y Navegación", self._get_doc_conceptos()),
-            ("📅 Calendario y Agenda", self._get_doc_calendario()),
-            ("🎂 Cumpleaños y Aniversarios", self._get_doc_cumpleanos()),
-            ("📝 Notas y Tareas", self._get_doc_notas_tareas()),
-            ("📊 Planificador y Carta Gantt", self._get_doc_planificador()),
-            ("🔬 Laboratorio e Inventario", self._get_doc_laboratorio()),
-            ("⚡ Editor Esquemático 2D", self._get_doc_esquematico()),
-            ("💻 Editor IDE de Código", self._get_doc_ide_codigo()),
-            ("📄 Listas de Chequeo y PDF", self._get_doc_checklists()),
-            ("📦 Bodega y Consolidado", self._get_doc_bodega()),
-            ("📚 Biblioteca Documental", self._get_doc_biblioteca()),
-            ("🤖 Asistente de IA y Agente", self._get_doc_ia()),
-            ("🛠️ Calculadoras y Conversor", self._get_doc_herramientas()),
-            ("🌐 Conectividad y Red Local", self._get_doc_red()),
-            ("🗑️ Papelera y Respaldos", self._get_doc_papelera_respaldos()),
-            ("🕹️ Colección Retro y ROMs", self._get_doc_retro()),
-            ("💾 Gestor de Discos y Respaldos", self._get_doc_respaldos_discos()),
+        # Contenido por temas: (title_str, html_str, icon_filename)
+        topic_entries = [
+            ("Conceptos y Navegación", self._get_doc_conceptos(), "portada.svg"),
+            ("Calendario y Agenda", self._get_doc_calendario(), "calendar.svg"),
+            ("Cumpleaños y Aniversarios", self._get_doc_cumpleanos(), "birthday.svg"),
+            ("Notas y Tareas", self._get_doc_notas_tareas(), "notes.svg"),
+            ("Planificador y Carta Gantt", self._get_doc_planificador(), "planner.svg"),
+            ("Laboratorio e Inventario", self._get_doc_laboratorio(), "lab.svg"),
+            ("Editor Esquemático 2D", self._get_doc_esquematico(), "component.svg"),
+            ("Editor IDE de Código", self._get_doc_ide_codigo(), "software.svg"),
+            ("Listas de Chequeo y PDF", self._get_doc_checklists(), "tasks.svg"),
+            ("Bodega y Consolidado", self._get_doc_bodega(), "box.svg"),
+            ("Biblioteca Documental", self._get_doc_biblioteca(), "library.svg"),
+            ("Asistente de IA y Agente", self._get_doc_ia(), "globe.svg"),
+            ("Calculadoras y Conversor", self._get_doc_herramientas(), "calculator.svg"),
+            ("Conectividad y Red Local", self._get_doc_red(), "sync.svg"),
+            ("Papelera y Respaldos", self._get_doc_papelera_respaldos(), "trash_empty.svg"),
+            ("Colección Retro y ROMs", self._get_doc_retro(), "retro.svg"),
+            ("Gestor de Discos y Respaldos", self._get_doc_respaldos_discos(), "respaldos.svg"),
         ]
+        self.topics = [(t, h) for (t, h, _) in topic_entries]
 
-        for idx, (title_str, _) in enumerate(self.topics):
-            item = QListWidgetItem(title_str)
+        for idx, (title_str, _, icon_fn) in enumerate(topic_entries):
+            ico_path = os.path.join(icons_dir, icon_fn)
+            if os.path.exists(ico_path):
+                item = QListWidgetItem(QIcon(ico_path), title_str)
+            else:
+                item = QListWidgetItem(title_str)
             item.setData(Qt.ItemDataRole.UserRole, idx)
             self.list_topics.addItem(item)
 
@@ -110,7 +127,8 @@ class InstructionsDialog(QDialog):
 
         # Footer bar
         ftr = QHBoxLayout()
-        lbl_hint = QLabel("💡 <i>Presiona F1 en cualquier momento para abrir estas instrucciones.</i>")
+        hint_img = self._svg('library.svg', 14)
+        lbl_hint = QLabel(f"{hint_img} <i>Presiona F1 en cualquier momento para abrir estas instrucciones.</i>")
         lbl_hint.setStyleSheet("color: #a6adc8; font-size: 11px;")
         ftr.addWidget(lbl_hint)
         ftr.addStretch()
@@ -145,34 +163,34 @@ class InstructionsDialog(QDialog):
             item.setHidden(not match)
 
     def _get_doc_conceptos(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📖 1. Conceptos Generales y Navegación</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('portada.svg', 18)} 1. Conceptos Generales y Navegación</h2>
         <p>Vito Organizer combina la calidez y el diseño de una <b>agenda física esqueumórfica</b> sobre un tapete de escritorio de taller con potentes herramientas digitales.</p>
 
-        <h3 style='color:#f9e2af;'>📌 Pestañas y Solapas Laterales</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('pushpin.svg', 16)} Pestañas y Solapas Laterales</h3>
         <ul>
             <li>Haz clic en las solapas de colores del lomo (<i>Calendario, Cumpleaños, Notas, Tareas, Planificador, Laboratorio, Biblioteca, Gastos</i>) para pasar las páginas de la agenda.</li>
             <li>En <b>Opciones ➔ Configuración ➔ General</b> puedes reordenar libremente el orden de las solapas.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>🎨 Personalización y Logotipo</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('settings.svg', 16)} Personalización y Logotipo</h3>
         <ul>
             <li>Puedes cargar un <b>Logotipo personalizado</b> (PNG, JPG, SVG) desde <i>Opciones ➔ Configuración ➔ General</i> para lucirlo en la solapa Portada.</li>
             <li>Elige entre encuadernación de <b>Anillas metálicas 3D</b>, <b>Espiral</b> o <b>Sin encuadernación</b>.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>💾 Guardado Automático y Estado</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('save.svg', 16)} Guardado Automático y Estado</h3>
         <ul>
             <li>Toda modificación se guarda atómicamente en tiempo real en la carpeta física de la agenda abierta. La barra de estado inferior confirma cada guardado en 3 segundos (<i>✓ Agenda guardada</i>).</li>
         </ul>
         """
 
     def _get_doc_calendario(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📅 2. Calendario y Agenda Diaria</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('calendar.svg', 18)} 2. Calendario y Agenda Diaria</h2>
         <p>El módulo de Calendario permite planificar citas, eventos y tareas diarias en 5 modos de visualización dinámica.</p>
 
-        <h3 style='color:#f9e2af;'>🗓️ Vistas de Tiempo</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('month_view.svg', 16)} Vistas de Tiempo</h3>
         <ul>
             <li><b>Día:</b> Agenda por horas de la jornada laboral configurable.</li>
             <li><b>Semana:</b> Distribución semanal en dos páginas abiertas.</li>
@@ -180,18 +198,18 @@ class InstructionsDialog(QDialog):
             <li><b>Semestre y Año:</b> Visión panorámica del año completo.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>⚡ Retorno Rápido a HOY</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('day_view.svg', 16)} Retorno Rápido a HOY</h3>
         <ul>
             <li>Haz clic en la fecha fijada en la parte inferior para regresar de inmediato al día actual.</li>
         </ul>
         """
 
     def _get_doc_cumpleanos(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🎂 3. Cumpleaños y Aniversarios</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('birthday.svg', 18)} 3. Cumpleaños y Aniversarios</h2>
         <p>Registra las fechas especiales de contactos y familiares para mantener un seguimiento automático ininterrumpido.</p>
 
-        <h3 style='color:#f9e2af;'>🔄 Sincronización Automática</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('sync.svg', 16)} Sincronización Automática</h3>
         <ul>
             <li>Los cumpleaños registrados se destacan automáticamente en las vistas de Calendario.</li>
             <li>La edad del contacto se calcula dinámicamente según el año que estés consultando en la agenda.</li>
@@ -199,25 +217,25 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_notas_tareas(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📝 4. Notas y 📋 Tareas</h2>
-        <h3 style='color:#f9e2af;'>📝 Bitácoras y Cuadernos de Notas</h3>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('notes.svg', 18)} 4. Notas y {self._svg('tasks.svg', 18)} Tareas</h2>
+        <h3 style='color:#f9e2af;'>{self._svg('notes.svg', 16)} Bitácoras y Cuadernos de Notas</h3>
         <ul>
             <li>Organiza apuntes y actas en cuadernos temáticos. Soporta formato de texto enriquecido y búsqueda de notas.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>📋 Listas de Tareas Pendientes</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('tasks.svg', 16)} Listas de Tareas Pendientes</h3>
         <ul>
             <li>Crea listas de control (checklists) con casillas de verificación. El porcentaje de progreso global del proyecto se calcula reactivamente en tiempo real.</li>
         </ul>
         """
 
     def _get_doc_planificador(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📊 5. Planificador y Carta Gantt</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('planner.svg', 18)} 5. Planificador y Carta Gantt</h2>
         <p>Gestor de proyectos basado en gráficos Gantt estilo Lotus Organizer.</p>
 
-        <h3 style='color:#f9e2af;'>🚀 Modo Panorámico</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('panoramic.svg', 16)} Modo Panorámico</h3>
         <ul>
             <li>Activa el <b>Modo Panorámico</b> (botón superior o engranaje de configuración) para extender el gráfico Gantt a ambas páginas o a pantalla completa sin encuadernación.</li>
             <li>Gestiona etapas, hitos y el <b>Directorio de Recursos</b> asignados a cada fase.</li>
@@ -225,21 +243,21 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_laboratorio(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🔬 6. Módulo de Laboratorio y Taller</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('lab.svg', 18)} 6. Módulo de Laboratorio y Taller</h2>
         <p>Control integral de inventario técnico para <b>Componentes Electrónicos</b>, <b>Instrumentos</b>, <b>Calibradores / Referencias</b>, <b>Herramientas</b>, <b>Insumos</b>, <b>Análisis</b> y <b>Proyectos de Desarrollo</b>.</p>
 
-        <h3 style='color:#f9e2af;'>🧰 Calibradores y Dispositivos de Referencia</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('tools.svg', 16)} Calibradores y Dispositivos de Referencia</h3>
         <ul>
             <li><b>Referencias Patrón:</b> Registro y seguimiento de placas de referencia, referencias de tensión, corriente y pasivas (comparadas o fabricadas).</li>
             <li><b>Tablas de Mediciones y Puntos Patrón:</b> Registro de mediciones con unidades completas (V, mV, µV, A, mA, Ω, kΩ, etc.), cálculo de desviación/error y temperatura, con importación/exportación de archivos Excel y CSV.</li>
             <li><b>Sincronización Automática:</b> Generación instantánea de puntos patrón a partir de las mediciones realizadas.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>🔍 Ficha Técnica, Especificaciones y Registros</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('search.svg', 16)} Ficha Técnica, Especificaciones y Registros</h3>
         <ul>
             <li><b>Especificaciones de Instrumentos:</b> Tablas dinámicas de funciones y escalas (Vdc, Vac, Adc, Aac, Resistencia, etc.) con resolución, exactitud porcentual y cuentas/dígitos. Carga rápida de plantillas de multímetros y medidores LCR.</li>
-            <li><b>Modo Panorámico / Página Única:</b> Botones <i>"Pantalla"</i> y <i>"Vista Panorámica"</i> para expandir cualquier ficha o tabla a pantalla completa sin compresión horizontal.</li>
+            <li><b>Modo Panorámico / Página Única y Pinout:</b> Botones compactos de <i>"Pantalla"</i> ({self._svg('panoramic.svg', 14)}) y <i>"Pinout"</i> ({self._svg('pinout.svg', 14)}) para expandir fichas o alternar entre la fotografía del componente y su diagrama de pines (en ficha o en ventana dedicada).</li>
             <li><b>Guías de Calibración y Editor de Estructura:</b>
                 <ul>
                     <li><b>Editor de Estructura:</b> Diseña procedimientos paso a paso mediante bloques (Título, Texto Enriquecido con fórmulas matemáticas LaTeX, Tablas de Verificación de Escalas contrastadas contra referencias patrón, Avisos de Seguridad e Imágenes).</li>
@@ -255,31 +273,31 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_esquematico(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>⚡ 7. Editor de Diagramas Esquemáticos 2D</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('component.svg', 18)} 7. Editor de Diagramas Esquemáticos 2D</h2>
         <p>Entorno CAD 2D integrado en <i>Desarrollo y Proyectos</i> para el diseño y captura de esquemas electrónicos.</p>
 
-        <h3 style='color:#f9e2af;'>✏️ Cableado Ortogonal Inteligente y Snapping</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('pencil.svg', 16)} Cableado Ortogonal Inteligente y Snapping</h3>
         <ul>
-            <li><b>Pin Snapping:</b> En modo cableado (<code>✏️</code>), el cursor se fija magnéticamente al centro exacto de los pines rojos (radio de 15px) con un indicador verde visual.</li>
+            <li><b>Pin Snapping:</b> En modo cableado ({self._svg('pencil.svg', 14)}), el cursor se fija magnéticamente al centro exacto de los pines rojos (radio de 15px) con un indicador verde visual.</li>
             <li><b>Trazado Dinámico:</b> Al mover o rotar componentes (<code>R</code>), los cables conectados se adaptan automáticamente sin desconectarse.</li>
             <li><b>Handles de Edición:</b> Al seleccionar un cable aparecen nodos cuadrados interactivos en sus extremos y esquinas. Arrástralos para modificar el trazado o haz <b>doble clic</b> en un segmento para agregar un nuevo nodo.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>🖱️ Doble Clic y Menú Contextual (Clic Derecho)</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('edit.svg', 16)} Doble Clic y Menú Contextual (Clic Derecho)</h3>
         <ul>
             <li><b>Doble Clic en Componentes:</b> Abre la ventana de edición para modificar la <i>Referencia</i> (ej. U1), el <i>Valor</i> (ej. NE555) y editar individualmente las <b>etiquetas/números de cada pin</b> con vista previa en tiempo real.</li>
-            <li><b>Clic Derecho:</b> Menú contextual para 🔄 <b>Rotar 90° (R)</b>, ✏️ <b>Editar Componente...</b>, 🏷️ <b>Asignar Nombre de Red</b> y 🗑️ <b>Eliminar (Supr)</b>.</li>
+            <li><b>Clic Derecho:</b> Menú contextual para {self._svg('sync.svg', 14)} <b>Rotar 90° (R)</b>, {self._svg('edit.svg', 14)} <b>Editar Componente...</b>, {self._svg('tag.svg', 14)} <b>Asignar Nombre de Red</b> y {self._svg('trash_empty.svg', 14)} <b>Eliminar (Supr)</b>.</li>
             <li><b>Exportación:</b> Generación instantánea de Lista de Materiales (<b>BOM</b>), <b>Netlist SPICE</b> e imágenes <b>PNG</b>.</li>
         </ul>
         """
 
     def _get_doc_ide_codigo(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>💻 8. Editor IDE de Código y Microcontroladores</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('software.svg', 18)} 8. Editor IDE de Código y Microcontroladores</h2>
         <p>Entorno de desarrollo integrado para programación de sistemas embebidos (Arduino, ESP32, Raspberry Pi, STM32, PIC, Python, C++, C#, JS).</p>
 
-        <h3 style='color:#f9e2af;'>⚡ Funciones del Editor IDE</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('component.svg', 16)} Funciones del Editor IDE</h3>
         <ul>
             <li><b>Resaltado de Sintaxis:</b> Coloración inteligente para 10 lenguajes y números de línea.</li>
             <li><b>Plantillas Base:</b> Carga plantillas <i>setup()/loop()</i> para Arduino, ESP32, Raspberry Pi Pico y Python.</li>
@@ -289,11 +307,11 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_checklists(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📄 9. Listas de Chequeo y Reportes PDF</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('tasks.svg', 18)} 9. Listas de Chequeo y Reportes PDF</h2>
         <p>Módulo de inspección técnica, control de calidad y mantenimiento preventivo con emisión de informes formales.</p>
 
-        <h3 style='color:#f9e2af;'>📋 Características Principales</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('check.svg', 16)} Características Principales</h3>
         <ul>
             <li><b>Plantillas Predefinidas:</b> Protocolos listos para Inspección de Banco, Calibración de Multímetro, Mantenimiento de Soldador, etc.</li>
             <li><b>Asignación Múltiple:</b> Aplica un único chequeo sobre múltiples herramientas o equipos simultáneamente.</li>
@@ -303,11 +321,11 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_bodega(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📦 10. Bodega e Inventario Consolidado</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('box.svg', 18)} 10. Bodega e Inventario Consolidado</h2>
         <p>Gestión centralizada de existencias, ubicaciones y valorización financiera.</p>
 
-        <h3 style='color:#f9e2af;'>📊 Sub-Vistas de Bodega</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('chart.svg', 16)} Sub-Vistas de Bodega</h3>
         <ul>
             <li><b>Ingresos / Egresos:</b> Registro de movimientos con costo unitario asignado.</li>
             <li><b>Vista de Stock:</b> Límites de existencias y alertas de mínimo.</li>
@@ -317,35 +335,35 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_biblioteca(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>📚 11. Biblioteca Documental, Libros y Revistas</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('library.svg', 18)} 11. Biblioteca Documental, Libros y Revistas</h2>
         <p>Almacenamiento, indexación y visualización avanzada de archivos técnicos, manuales, hojas MSDS, imágenes, libros y revistas electrónicas.</p>
 
-        <h3 style='color:#f9e2af;'>📝 Creador y Editor de Documentos Propios (.doki)</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('new_file.svg', 16)} Creador y Editor de Documentos Propios (.doki)</h3>
         <ul>
             <li><b>Nuevo Formato Propio <code>.doki</code>:</b> Contenedor comprimido ZIP estructurado con <code>metadata.json</code> (título, autor, fechas, formato de hoja, orientación, márgenes, tags), <code>content.html</code> (diseño y maquetación), <code>content.xml</code> (representación semántica) y carpeta <code>images/</code> con recursos gráficos incrustados.</li>
             <li><b>Editor en Modo de Página Única:</b> Editor de texto enriquecido a pantalla completa con hoja adaptativa con proporciones reales:
                 <ul>
                     <li><b>Formato de Hoja:</b> Selector de tamaño de página con opciones para <b>Carta (Letter - Predeterminado)</b>, <b>Oficio (Legal)</b>, <b>A4</b>, <b>A3</b> y <b>A5</b>.</li>
                     <li><b>Orientación y Márgenes:</b> Alterna entre <b>Vertical (Portrait)</b> y <b>Horizontal (Landscape)</b> con márgenes configurables (Normal 20mm, Estrecho 10mm, Ancho 30mm).</li>
-                    <li><b>Salto de Página Formal:</b> Botón <i>📄 Salto de Página</i> que inserta un marcador visual y realiza la partición real de páginas en la vista y en la exportación a PDF.</li>
+                    <li><b>Salto de Página Formal:</b> Botón <i>{self._svg('document.svg', 14)} Salto de Página</i> que inserta un marcador visual y realiza la partición real de páginas en la vista y en la exportación a PDF.</li>
                     <li><b>Alineación Completa de Párrafo:</b> Botones para alineación a la <b>Izquierda</b>, <b>Centrado</b>, <b>Derecha</b> y <b>Justificado</b>.</li>
                     <li><b>Herramientas de Formato:</b> Negrita, cursiva, subrayado, tamaños de fuente, colores, resaltador, viñetas, numeración, tablas personalizadas, imágenes locales y fórmulas matemáticas LaTeX.</li>
                 </ul>
             </li>
             <li><b>Exportación Multiformato Nativa:</b>
                 <ul>
-                    <li><b>📄 PDF:</b> Generación de documentos PDF de alta resolución respetando tamaño de hoja, orientación y saltos de página.</li>
-                    <li><b>📚 EPUB:</b> Creación de libros digitales estándar listos para lectores electrónicos.</li>
-                    <li><b>📑 OpenDocument (.odt):</b> Documentos compatibles con LibreOffice, OpenOffice y suites ofimáticas.</li>
-                    <li><b>⚙️ XML:</b> Exportación a archivos XML semánticos limpios.</li>
+                    <li><b>{self._svg('document.svg', 14)} PDF:</b> Generación de documentos PDF de alta resolución respetando tamaño de hoja, orientación y saltos de página.</li>
+                    <li><b>{self._svg('library.svg', 14)} EPUB:</b> Creación de libros digitales estándar listos para lectores electrónicos.</li>
+                    <li><b>{self._svg('notes.svg', 14)} OpenDocument (.odt):</b> Documentos compatibles con LibreOffice, OpenOffice y suites ofimáticas.</li>
+                    <li><b>{self._svg('settings.svg', 14)} XML:</b> Exportación a archivos XML semánticos limpios.</li>
                 </ul>
             </li>
             <li><b>Integración Directa desde el Visor de PDFs y Traductor:</b> Puedes enviar recortes de imágenes, párrafos reconocidos por OCR o traducciones técnicas al español directamente a un documento <code>.doki</code> existente o crear uno nuevo con un solo clic.</li>
             <li><b>Almacenamiento Local:</b> Todos los archivos se guardan organizadamente en la subcarpeta <code>biblioteca/doki/</code> y sus exportaciones en <code>biblioteca/doki/exports/</code>.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>📖 Visor Integrado de PDF y EPUB (Modo de Página Única)</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('manual.svg', 16)} Visor Integrado de PDF y EPUB (Modo de Página Única)</h3>
         <ul>
             <li><b>Lectura de Pantalla Completa:</b> Al abrir un documento en el visor integrado, la agenda se expande a modo de página única para una lectura cómoda sin distracción.</li>
             <li><b>Modos de Visualización:</b>
@@ -359,41 +377,41 @@ class InstructionsDialog(QDialog):
             <li><b>Modos de Cursor:</b> Alterna entre <i>Mano</i> (desplazamiento suave) y <i>Recortar / OCR</i> (selección rectangular de áreas).</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>🌐 Traductor Técnico de Electrónica Integrado</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('globe.svg', 16)} Traductor Técnico de Electrónica Integrado</h3>
         <ul>
             <li><b>Traducción Especializada:</b> Traduce al español texto seleccionado, texto reconocido por el OCR, la página actual o un rango completo de páginas.</li>
             <li><b>Motores de Traducción Compatibles:</b>
                 <ol>
-                    <li><b>🤖 IA Local (LM Studio / Ollama):</b> Usa modelos LLM locales con prompt especializado en ingeniería electrónica que preserva acrónimos estándar (PCB, IC, MOSFET, SMD, PWM, SPI, I2C, UART), unidades de medida y fórmulas matemáticas.</li>
-                    <li><b>🌐 Traductor Online:</b> Servicio rápido en línea para traducción fluida de párrafos técnicos.</li>
-                    <li><b>💾 Traductor Local Offline:</b> Motor de reglas y léxico técnico de ingeniería que funciona 100% sin conexión.</li>
+                    <li><b>{self._svg('component.svg', 14)} IA Local (LM Studio / Ollama):</b> Usa modelos LLM locales con prompt especializado en ingeniería electrónica que preserva acrónimos estándar (PCB, IC, MOSFET, SMD, PWM, SPI, I2C, UART), unidades de medida y fórmulas matemáticas.</li>
+                    <li><b>{self._svg('globe.svg', 14)} Traductor Online:</b> Servicio rápido en línea para traducción fluida de párrafos técnicos.</li>
+                    <li><b>{self._svg('save.svg', 14)} Traductor Local Offline:</b> Motor de reglas y léxico técnico de ingeniería que funciona 100% sin conexión.</li>
                 </ol>
             </li>
             <li><b>Exportación y Notas:</b> Diálogo interactivo para copiar la traducción al portapapeles o guardarla como archivo <code>.txt</code>.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>📌 Sistema de Marcadores de Página</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('pushpin.svg', 16)} Sistema de Marcadores de Página</h3>
         <ul>
             <li><b>Creación de Marcadores:</b> Guarda páginas clave con notas descriptivas mediante el botón <i>Marcar</i>.</li>
             <li><b>Salto Directo:</b> Accede a tus marcadores guardados desde la pestaña lateral del visor o directamente desde la ficha derecha de la Biblioteca en un solo clic.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>📑 Extracción y Selector de Artículos (Exportar a PDF)</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('document.svg', 16)} Extracción y Selector de Artículos (Exportar a PDF)</h3>
         <ul>
             <li><b>Extractor de Artículos:</b> Selecciona un rango de páginas (ej. páginas 15 a 22) de una revista o libro y expórtalas instantáneamente como un nuevo documento PDF independiente en la carpeta <code>biblioteca/Articulos/</code>.</li>
             <li><b>Gestión en Ficha:</b> Los artículos generados quedan listados en la ficha del documento con acceso directo para abrirlos o ver su ubicación en el documento original.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>🔍 Reconocimiento de Texto (OCR) y Recorte de Áreas</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('search.svg', 16)} Reconocimiento de Texto (OCR) y Recorte de Áreas</h3>
         <ul>
             <li><b>OCR de Página Completa:</b> Extrae el texto legible de la página completa mediante el botón <i>OCR</i>.</li>
             <li><b>OCR por Selección:</b> Dibuja un recuadro sobre cualquier párrafo, diagrama o texto de la página para extraer su contenido o traducirlo directamente.</li>
             <li><b>Exportación de Texto:</b> Ventana interactiva para copiar el texto reconocido, traducirlo o guardarlo directamente como archivo <code>.txt</code>.</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>⚙️ Configuración de Apertura de Documentos</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('settings.svg', 16)} Configuración de Apertura de Documentos</h3>
         <ul>
-            <li>Desde el engranaje de configuración (⚙) de Biblioteca puedes elegir la acción predeterminada al abrir documentos:
+            <li>Desde el engranaje de configuración de Biblioteca puedes elegir la acción predeterminada al abrir documentos:
                 <ol>
                     <li><b>Visor Integrado de VitoOrganizer:</b> Abre en el visor interactivo de página única con todas las herramientas de lectura y marcadores.</li>
                     <li><b>Visor Predeterminado del Sistema:</b> Abre el archivo con la aplicación externa de tu sistema operativo.</li>
@@ -404,39 +422,39 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_ia(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🤖 12. Asistente de IA Local y Agente</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('globe.svg', 18)} 12. Asistente de IA Local y Agente</h2>
         <p>Asistente virtual inteligente flotante (<code>Ctrl+Shift+I</code>) integrado con IA Local (LM Studio, Ollama, OpenAI API).</p>
 
-        <h3 style='color:#f9e2af;'>⚡ Capacidades Autónomas del Agente</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('component.svg', 16)} Capacidades Autónomas del Agente</h3>
         <ul>
             <li><b>Inspección de Agenda:</b> Consulta y analiza en tiempo real componentes, proyectos, notas e inventario de tu agenda.</li>
-            <li><b>Traba Flotante:</b> Activa 📌 <i>Trabar Arriba</i> para mantener el asistente visible sobre la pantalla mientras trabajas.</li>
+            <li><b>Traba Flotante:</b> Activa {self._svg('pushpin.svg', 14)} <i>Trabar Arriba</i> para mantener el asistente visible sobre la pantalla mientras trabajas.</li>
             <li><b>Copia Rápida:</b> Botones dedicados para copiar código formateado o respuestas completas, y exportar chats a Markdown (<code>.md</code>).</li>
         </ul>
         """
 
     def _get_doc_herramientas(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🛠️ 13. Calculadoras y Conversor de Unidades</h2>
-        <h3 style='color:#f9e2af;'>🧮 Calculadora Flotante (Ctrl+K)</h3>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('tools.svg', 18)} 13. Calculadoras y Conversor de Unidades</h2>
+        <h3 style='color:#f9e2af;'>{self._svg('calculator.svg', 16)} Calculadora Flotante (Ctrl+K)</h3>
         <ul>
             <li><b>Básica y Científica:</b> Historial de operaciones y funciones trigonométricas/logarítmicas.</li>
             <li><b>Electrónica Avanzada:</b> Más de 38 fórmulas analógicas, digitales y de potencia, disipación térmica, mallas por determinante (Cramer), compuertas lógicas con tabla de verdad y código de colores de resistencias (4, 5 y 6 bandas).</li>
         </ul>
 
-        <h3 style='color:#f9e2af;'>📏 Conversor de Unidades (Ctrl+U)</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('ruler.svg', 16)} Conversor de Unidades (Ctrl+U)</h3>
         <ul>
             <li>Conversión de magnitudes físicas, calibres de cable AWG y conversión entre bases numéricas (Binario, Octal, Decimal, Hexadecimal).</li>
         </ul>
         """
 
     def _get_doc_red(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🌐 14. Conectividad y Red Local</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('globe.svg', 18)} 14. Conectividad y Red Local</h2>
         <p>Herramientas para compartir y sincronizar agendas en red local (LAN).</p>
 
-        <h3 style='color:#f9e2af;'>📡 Servidor y Cliente</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('sync.svg', 16)} Servidor y Cliente</h3>
         <ul>
             <li><b>Modo Servidor:</b> Comparte tu agenda localmente con protección por contraseña.</li>
             <li><b>Modo Cliente:</b> Sincroniza cambios asíncronamente en ambas direcciones con barra de progreso.</li>
@@ -444,24 +462,24 @@ class InstructionsDialog(QDialog):
         """
 
     def _get_doc_papelera_respaldos(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🗑️ 15. Papelera de Reciclaje y Respaldos</h2>
-        <h3 style='color:#f9e2af;'>♻️ Papelera Esqueumórfica</h3>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('trash_empty.svg', 18)} 15. Papelera de Reciclaje y Respaldos</h2>
+        <h3 style='color:#f9e2af;'>{self._svg('trash_full.svg', 16)} Papelera Esqueumórfica</h3>
         <p>Recuperación segura de elementos eliminados con estados visuales (vacía / llena).</p>
 
-        <h3 style='color:#f9e2af;'>📦 Respaldos Completos ZIP</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('box.svg', 16)} Respaldos Completos ZIP</h3>
         <p>Crea copias de seguridad de toda la base de datos y archivos multimedia en un solo archivo comprimido.</p>
         """
 
     def _get_doc_retro(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>🕹️ 16. Colección Retro y Gestor de ROMs</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('retro.svg', 18)} 16. Colección Retro y Gestor de ROMs</h2>
         <p>Catálogo de consolas retro, placas arcade y ficheros ROM con metadatos técnicos y portadas.</p>
         """
 
     def _get_doc_respaldos_discos(self) -> str:
-        return """
-        <h2 style='color:#a6e3a1;'>💾 17. Gestor de Discos y Respaldos</h2>
+        return f"""
+        <h2 style='color:#a6e3a1;'>{self._svg('respaldos.svg', 18)} 17. Gestor de Discos y Respaldos</h2>
         <p>Monitoreo de unidades de almacenamiento, discos duros externos y sincronización de copias de seguridad.</p>
         """
 
@@ -599,7 +617,10 @@ class InformationDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources', 'icons')
         self.setWindowTitle(f"Información Técnica y Documentación — {APP_NAME}")
+        if os.path.exists(os.path.join(self.icons_dir, 'document.svg')):
+            self.setWindowIcon(QIcon(os.path.join(self.icons_dir, 'document.svg')))
         self.resize(920, 640)
         self.setStyleSheet("""
             QDialog { background-color: #181825; color: #cdd6f4; font-family: 'Segoe UI', sans-serif; }
@@ -624,7 +645,7 @@ class InformationDialog(QDialog):
 
         # Cabecera
         hdr_layout = QHBoxLayout()
-        icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'resources', 'icons')
+        icons_dir = self.icons_dir
         lbl_ico = QLabel()
         ico_p = os.path.join(icons_dir, 'document.svg')
         if os.path.exists(ico_p):
@@ -648,11 +669,15 @@ class InformationDialog(QDialog):
         l_layout.setSpacing(6)
 
         self.txt_search = QLineEdit()
+        search_ico = os.path.join(icons_dir, 'search.svg')
+        if os.path.exists(search_ico):
+            self.txt_search.addAction(QIcon(search_ico), QLineEdit.ActionPosition.LeadingPosition)
         self.txt_search.setPlaceholderText("Buscar tema...")
         self.txt_search.textChanged.connect(self._filter_docs)
         l_layout.addWidget(self.txt_search)
 
         self.list_docs = QListWidget()
+        self.list_docs.setIconSize(QSize(18, 18))
         self.list_docs.currentRowChanged.connect(self._on_doc_selected)
         l_layout.addWidget(self.list_docs)
 
@@ -709,9 +734,11 @@ class InformationDialog(QDialog):
     def _render_list(self):
         self.list_docs.clear()
         q = self.txt_search.text().lower().strip()
+        doc_ico_path = os.path.join(self.icons_dir, 'document.svg')
+        doc_icon = QIcon(doc_ico_path) if os.path.exists(doc_ico_path) else QIcon()
         for doc in self.docs:
             if not q or q in doc['title'].lower() or q in doc['filename'].lower():
-                item = QListWidgetItem(f"📄  {doc['title']}")
+                item = QListWidgetItem(doc_icon, doc['title'])
                 item.setData(Qt.ItemDataRole.UserRole, doc)
                 self.list_docs.addItem(item)
 
@@ -780,7 +807,105 @@ class VersionDialog(QDialog):
         """)
 
         changelog_html = """
-        <h3 style='color: #a6e3a1; margin-bottom: 4px;'>v.2.13 - Octubre 2026</h3>
+        <h3 style='color: #a6e3a1; margin-bottom: 4px;'>v.2.14 - Noviembre 2026</h3>
+        <ul style='margin-top: 4px; line-height: 1.5;'>
+            <li><b>Nuevo Procesador de Documentos Tipo MS Word / LibreOffice Writer (Laboratorio y Documentos Doki):</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Motor Unificado con Hoja Física y Regla Graduada:</b> Rediseño integral y unificación del editor de texto enriquecido en <b>Laboratorio</b> (<i>Análisis y Pruebas</i> y <i>Desarrollo y Proyectos</i>) y en <b>Documentos Doki</b> (<code>.doki</code> en <i>Biblioteca</i>) mediante <code>WordDocumentProcessorWidget</code> (<code>tools/word_editor.py</code>), con escritorio gris neutro (<code>#525659</code>), hoja física configurable (<code>Carta</code>, <code>Oficio</code>, <code>A4</code>, <code>A3</code>, <code>A5</code>; orientación y márgenes), saltos de página visuales numerados y regla horizontal graduada en centímetros (<code>WordHorizontalRuler</code>).</li>
+                    <li><b>Cinta de Opciones Compacta con Íconos Vectoriales SVG (Sin Emojis):</b> Barra de herramientas de doble fila perfectamente cuadrada con botones de solo ícono SVG (<code>28×26 px</code>) y descripciones emergentes (<i>tooltips</i>): estilos de párrafo, tipografía, formato completo (negrita, cursiva, subrayado, tachado, sub/superíndice, colores, limpiar formato), alineación, interlineado, listas (viñetas, numeradas y <i>checklists</i>), sangrías, tablas estilizadas con menú contextual de filas/columnas, imágenes redimensionables con doble clic, ecuaciones LaTeX, bloques de código, cajas técnicas de aviso (<i>Callouts</i>) y buscador/reemplazo integrado (<code>Ctrl+F</code>).</li>
+                    <li><b>Barra de Estado, Zoom y Rendimiento Optimizado:</b> Barra inferior con conteo en vivo de páginas, palabras y caracteres, control de zoom (<code>60%</code> a <code>180%</code> + <code>Ctrl+Rueda</code>), botón directo de <code>Exportar PDF</code> en Laboratorio y recálculo de paginación multipágina con <i>debounce</i> (<code>120 ms</code>) para escritura fluida en documentos extensos.</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor de Código IDE Tipo VSCode / Sublime Text (Laboratorio y Retro):</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Diseño Coherente con Cinta de Íconos SVG (Sin Emojis):</b> Rediseño de <code>CodeEditorWidget</code> (<code>tools/code_editor.py</code>) alineado visualmente con el nuevo procesador de documentos: barra superior oscura (<code>#181825</code>) con botón de exportación directa, cinta de herramientas de 2 filas con botones cuadrados (<code>28×26 px</code>) e íconos vectoriales SVG, buscador/reemplazo con filtro de mayúsculas y palabra completa, y barra de estado inferior con deslizador de fuente.</li>
+                    <li><b>Minimapa Lateral, Esquema de Símbolos y Múltiples Temas IDE:</b> Incorporación de <b>Minimapa vertical interactivo</b> (<code>CodeMinimapWidget</code>), panel lateral de <b>Esquema de Símbolos</b> (salto rápido a clases, funciones y procedimientos) y selector de temas (<i>VSCode Dark+</i>, <i>Sublime Monokai</i>, <i>Catppuccin Mocha</i> y <i>GitHub Light</i>).</li>
+                    <li><b>Asistentes de Escritura de Código:</b> Auto-sangría inteligente, auto-cierre y resaltado de paréntesis/llaves (<i>bracket matching</i>), guías verticales de sangría, regla de 100 columnas, menú de <i>Snippets</i> por lenguaje, movimiento de líneas (<code>Alt+Arriba/Abajo</code>), sangría en bloque (<code>Tab/Shift+Tab</code>), limpieza de formato e importación/exportación de código fuente.</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor de Mapas Mentales Profesional (Laboratorio y Retro):</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Estética Coherente con Cinta SVG y Exportación PNG/PDF:</b> Rediseño de <code>MindMapEditorWidget</code> (<code>tools/mindmap_editor.py</code>) con cabecera oscura (<code>#181825</code>), exportación directa a imagen <b>PNG</b> de alta resolución o documento <b>PDF</b>, cinta de herramientas de 2 filas con botones cuadrados (<code>28×26 px</code>) e íconos SVG sin emojis, paleta rápida de colores, buscador de nodos (<code>Ctrl+F</code>) y barra de estado con zoom interactivo.</li>
+                    <li><b>Auto-Layouts, Formas de Nodo y Conectores Bézier:</b> Organización automática en 1 clic (<b>Árbol Horizontal</b>, <b>Mapa Radial 360°</b> y <b>Organigrama Vertical</b>), 6 formas geométricas (<i>Redondeado, Cápsula, Rectángulo, Óvalo, Rombo y Hexágono</i>), conectores en <i>Curva Bézier, Ortogonal, Recta o Segmentada</i> y 4 temas de lienzo con cuadrícula de puntos conmutable.</li>
+                    <li><b>Esquema Jerárquico, Notas Técnicas y Deshacer/Rehacer:</b> Panel lateral de árbol jerárquico en vivo, diálogo de notas técnicas e insignias de prioridad por nodo, historial <code>Ctrl+Z</code> / <code>Ctrl+Y</code> y creación rápida con teclado (<code>Tab</code> para subnodo y <code>Enter</code> para nodo hermano).</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor de Diagramas de Flujo Estilo Draw.io (Laboratorio y Retro):</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Estética Coherente, Cinta SVG y Paleta Lateral Draw.io:</b> Rediseño de <code>FlowchartEditorWidget</code> (<code>tools/flowchart_editor.py</code>) con cabecera oscura (<code>#181825</code>), botón directo <b>Exportar PNG / PDF</b>, cinta de 2 filas con botones cuadrados (<code>28×26 px</code>) e íconos SVG sin emojis, panel lateral con <b>11 Formas Estándar ISO / Draw.io</b> (<i>Inicio/Fin, Proceso, Decisión, Entrada/Salida, Subproceso, Base de Datos, Documento, Retardo, Entrada Manual, Conector y Nota</i>) y listado interactivo de conexiones.</li>
+                    <li><b>Enrutamiento Ortogonal, Puertos de Conexión y Auto-Layout:</b> Flechas con enrutamiento <b>Ortogonal (Draw.io)</b>, <b>Curva Bézier</b> o <b>Directo</b> con puntas vectoriales rellenas y etiquetas encapsuladas, puertos cardinales (<code>N, S, E, W</code>), modo conectar clic-a-clic, alineación de bloques en eje X/Y, auto-organización vertical/horizontal y ajuste magnético a cuadrícula (<i>Snap to Grid</i>).</li>
+                    <li><b>Importación/Exportación Nativa <code>.drawio</code> y Deshacer/Rehacer:</b> Persistencia completa de colores, dimensiones y tipos de bloque en formato <code>.drawio</code> / <code>.xml</code>, duplicación rápida (<code>Ctrl+D</code>) e historial <code>Ctrl+Z</code> / <code>Ctrl+Y</code>.</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor de Dibujo y Pintura MS Paint / KolourPaint:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Estética Coherente, Cinta SVG y Mesa de Trabajo:</b> Rediseño de <code>PaintEditorWidget</code> (<code>tools/paint_editor.py</code>) con cabecera oscura (<code>#181825</code>), botón directo <b>Exportar PNG / JPG</b>, cinta de 2 filas con botones cuadrados (<code>28×26 px</code>) e íconos SVG sin emojis, mesa de trabajo gris neutra (<code>#525659</code>) y barra de estado con coordenadas <code>X, Y</code>, dimensiones del lienzo y zoom interactivo (<code>25%</code> a <code>400%</code>).</li>
+                    <li><b>Herramientas de Pintura, Selección Flotante y 8 Formas Geométricas:</b> Selección rectangular flotante (mover, copiar <code>Ctrl+C</code>, pegar <code>Ctrl+V</code>, recortar lienzo), Lápiz, Pincel, Aerógrafo (Spray), Borrador, Cubo de Relleno Scanline, Cuentagotas, Texto con formato y 8 Formas Geométricas (<i>Línea, Curva Bézier, Rectángulo, Rectángulo Redondeado, Elipse, Triángulo, Rombo y Flecha</i>) con 3 modos de relleno.</li>
+                    <li><b>Color 1 / Color 2, Paleta de 24 Muestras y Transformaciones KolourPaint:</b> Dibujo con clic izquierdo (Color 1) y clic derecho (Color 2), paleta rápida de 24 colores y operaciones de imagen estilo KolourPaint (<i>Voltear H/V, Rotar 90°, Invertir Colores, Escala de Grises, Redimensionar Lienzo y Cuadrícula de Píxeles</i>).</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor de Diagramas Esquemáticos Electrónicos KiCad / QElectroTech:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Librería Lateral Ocultable y Organizada por Categorías:</b> Rediseño de <code>SchematicEditorWidget</code> (<code>tools/schematic_editor.py</code>) con cabecera oscura (<code>#181825</code>), botón <b>Exportar PNG / PDF</b>, cinta de 2 filas con botones SVG sin emojis, botón en la barra de menú para <b>mostrar/ocultar la Librería IEEE/IEC</b> y árbol lateral clasificado en <b>9 Categorías Desplegables</b> con buscador en vivo y miniaturas vectoriales de cada símbolo.</li>
+                    <li><b>Mejora Gráfica de Componentes sin Solapamientos:</b> Encapsulados de circuitos integrados auto-ajustables con muesca de orientación (<i>notch</i>), terminales circulares de conexión, separación limpia entre etiquetas de pines y el valor central (en <code>ICL7107</code>, <code>ICL7660</code>, <code>LM338K</code>, <code>LM358</code>, <code>12AX7</code>) y etiquetas de referencia/valor que se mantienen siempre horizontales al rotar el componente.</li>
+                    <li><b>Edición CAD, Auto-Numeración, Alineación y Temas:</b> Historial <code>Ctrl+Z</code> / <code>Ctrl+Y</code>, espejado horizontal (<code>F</code>), rotación horaria/antihoraria (<code>R</code> / <code>Shift+R</code>), duplicación (<code>Ctrl+D</code>), alineación X/Y, auto-numeración secuencial de referencias y 3 temas visuales (<i>KiCad Oscuro, Papel Ingeniería Claro y Blueprint Azul</i>).</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor y Visor CAD 3D STL / G-Code para Cajas y Gabinetes:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Estética Coherente y Motor 3D Mejorado:</b> Rediseño de <code>STL3DViewerWidget</code> y <code>STL3DCanvas</code> (<code>tools/stl_editor.py</code>) con cabecera oscura, cinta SVG de 2 filas sin emojis, paneles CAD e Inspector ocultables, cama de impresión métrica, triada de ejes <code>X/Y/Z</code>, 5 modos de renderizado (<i>Sólido + Aristas, Sólido CAD, Wireframe, Rayos X y Trayectoria G-Code</i>) y 5 paletas de material.</li>
+                    <li><b>Edición Paramétrica de Gabinetes STL:</b> Generador de gabinete base, <b>Redimensionado</b> exacto en milímetros, <b>Divisor por Plano X/Y/Z</b> para impresión en partes (con exportación de <code>parteA.stl</code> y <code>parteB.stl</code>), <b>Aperturas Rectangulares y Circulares</b> con previsualización 3D, <b>Pestañas de Sujeción</b> (M2.5–M5), <b>Puntos / Pilares para Tornillos</b> e historial <code>Ctrl+Z</code> / <code>Ctrl+Y</code>.</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Visor, Editor PCB KiCad / Gerber y Exportador BMP para Rayforge:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Estética Coherente y Cinta SVG:</b> Rediseño de <code>GerberKiCadViewerWidget</code> y <code>GerberCanvas</code> (<code>tools/pcb_editor.py</code>) con cabecera oscura, cinta de 2 filas con íconos SVG sin emojis, paneles laterales ocultables, cuadrícula métrica y barra de estado con coordenadas en <code>mm</code>.</li>
+                    <li><b>Generador BMP 1:1 para Rayforge:</b> Exportación directa en <code>.bmp</code> a escala real (<code>300–1200 DPI</code>) con polaridad Negativo/Positivo para grabado láser, espejado X, compensación de <i>kerf</i>, marcado de centros de taladro y vista previa.</li>
+                    <li><b>Edición, Escalamiento y División de PCB:</b> Dibujo de pistas, pads, taladros, bordes y textos; escalado exacto en <code>mm</code> o <code>%</code>, rotación 90°, espejado, división de placa por línea de corte X/Y (con exportación de mitades en BMP) e historial <code>Ctrl+Z</code> / <code>Ctrl+Y</code>.</li>
+                </ul>
+            </li>
+            <li><b>Nuevo Editor de Texto Plano con Estética de Hoja de Trabajo:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Estética Unificada sin Formato HTML:</b> Rediseño del editor de texto plano en Laboratorio (<code>PlainTextProcessorWidget</code> en <code>tools/plain_text_editor.py</code>) con cabecera oscura, botón <b>Exportar TXT</b>, cinta SVG de 2 filas sin emojis, hoja centrada sobre mesa gris (<i>Papel Blanco, Crema Suave y Pizarra Oscura</i>), numeración de líneas opcional, utilidades de texto plano (MAYÚS/minús, ordenar A→Z, deduplicar, limpiar espacios), Buscar y Reemplazar (<code>Ctrl+F</code>) y zoom <code>60%–180%</code>.</li>
+                </ul>
+            </li>
+            <li><b>Mejoras en el Visor Integrado de PDF / EPUB:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Barra Superior y Persistencia de Panel Lateral:</b> Se invirtió la posición de los botones de <i>Mostrar/Ocultar Panel Lateral</i> (izquierda) y <i>Salir del Visor</i> (derecha), recordando automáticamente la última visibilidad elegida.</li>
+                    <li><b>Edición de Marcadores y Artículos:</b> Posibilidad de renombrar y eliminar marcadores y artículos directamente desde la barra lateral (doble clic, menú contextual o botones inferiores).</li>
+                </ul>
+            </li>
+            <li><b>Gestión y Visualización de Pinout en Componentes de Laboratorio:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Campo de Imagen de Pinout en Agregar / Editar Componente:</b> Incorporación del campo <code>Pinout (Imagen)</code> con botón <code>Examinar...</code> en el diálogo de creación y edición de componentes electrónicos, almacenando la imagen de forma portable en la carpeta propia del componente dentro de <code>&lt;agenda&gt;/laboratorio/componentes/&lt;ID&gt;_&lt;Nombre&gt;/</code>.</li>
+                    <li><b>Botones Compactos con Ícono SVG en Cabecera de Ficha:</b> Reducción del botón <code>Pantalla</code> a un botón compacto con solo ícono (<code>panoramic.svg</code>) e incorporación a su lado del nuevo botón de <code>Pinout</code> con ícono vectorial dedicado (<code>pinout.svg</code>).</li>
+                    <li><b>Alternancia en Ficha y Modo Ventana en Configuración de Laboratorio:</b> Al presionar el botón de Pinout en la ficha del componente se alterna entre la imagen del componente y la imagen de su Pinout (volviendo a la imagen del componente al presionarlo nuevamente). Además, al hacer <b>doble clic sobre la imagen del Pinout</b> mostrada en la ficha, esta se abre directamente en la ventana de visualización dedicada, y en <code>Configuración de Laboratorio</code> se agregó la opción <b>Botón de PINOUT</b> con los modos <b>Ver en Ficha</b> (por defecto) y <b>En Ventana</b>.</li>
+                </ul>
+            </li>
+            <li><b>Optimización Visual de la Ficha en Sección Biblioteca:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Ocultación Automática de Marcadores y Artículos Vacíos:</b> En la página derecha (ficha del documento) de los módulos de Biblioteca, los paneles de <i>Marcadores de Páginas Guardados</i> y <i>Artículos y Secciones Extraídas (PDFs)</i> se ocultan automáticamente cuando el documento no posee marcadores o artículos asociados.</li>
+                </ul>
+            </li>
+            <li><b>Estandarización de Íconos SVG en Ventanas de Ayuda:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Reemplazo de Emojis por Íconos Vectoriales SVG:</b> En las ventanas de <i>Instrucciones de Uso</i> e <i>Información Técnica y Documentación</i> del menú Ayuda se sustituyeron todos los íconos emoji de títulos, buscadores, listas laterales de temas/documentos y contenidos por íconos vectoriales SVG (<code>resources/icons/*.svg</code>).</li>
+                </ul>
+            </li>
+            <li><b>Gráfico de Contenido y Espacio en Todos los Plugins:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Replicación del Botón de Gráfico de Almacenamiento:</b> Integración del botón de gráfico de uso de espacio (<code>chart.svg</code>) en la barra lateral inferior junto al engranaje de configuración en todos los plugins de la agenda (<i>Laboratorio, Bodega, Retro, Respaldos, Calendario, Cumpleaños, Tareas, Notas, Planificador, Gastos y Biblioteca</i>), mostrando el desglose detallado de archivos y subcarpetas de cada módulo mediante <code>DiskUsageChartDialog</code>.</li>
+                </ul>
+            </li>
+            <li><b>Apertura Configurable de Archivos PDF en Laboratorio:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Visor Integrado o Visor del Sistema:</b> Al abrir archivos PDF de la sección <i>Archivos de Biblioteca Asignados</i> en Laboratorio (en fichas de componentes, instrumentos, herramientas, insumos o registros de instrumentos), ahora se abren directamente en el <b>Visor Integrado de PDF</b> en modo de página única con soporte completo para marcadores, extracción de artículos, OCR y traducción técnica, o bien con el visor del sistema.</li>
+                    <li><b>Opción en Configuración de Laboratorio:</b> Incorporación del selector <b>Apertura de archivos PDF</b> en <code>Configuración de Laboratorio</code> con las opciones <b>Visor Integrado</b> (opción por defecto) y <b>Visor del Sistema</b>.</li>
+                    <li><b>Barra de Herramientas Compacta con Íconos SVG en Visor Integrado de PDF:</b> Optimización del ancho de la barra superior del visor integrado de PDF/EPUB (<code>DocViewerSinglePageWidget</code>) dejando botones compactos con solo íconos vectoriales SVG y descripciones emergentes (tooltips) detalladas, evitando el truncamiento de controles en ventanas estrechas.</li>
+                </ul>
+            </li>
+        </ul>
+        <h3 style='color: #89b4fa; margin-bottom: 4px;'>v.2.13 - Octubre 2026</h3>
         <ul style='margin-top: 4px; line-height: 1.5;'>
             <li><b>Gráfico de Contenido en Sección Biblioteca:</b>
                 <ul style='margin-top: 2px;'>

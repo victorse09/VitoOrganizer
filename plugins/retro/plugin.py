@@ -75,6 +75,7 @@ class RetroSidebar(QWidget):
     add_library_clicked = pyqtSignal()
     add_rom_clicked = pyqtSignal()
     settings_clicked = pyqtSignal()
+    chart_clicked = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -207,13 +208,27 @@ class RetroSidebar(QWidget):
         layout.addStretch()
 
         bottom_layout = QHBoxLayout()
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setSpacing(4)
+
         self.btn_settings = QPushButton()
         self.btn_settings.setIcon(QIcon(os.path.join(icons_dir, 'settings.svg')))
         self.btn_settings.setFixedSize(32, 32)
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.setToolTip("Configurar Retro")
         self.btn_settings.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 4px; } QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }")
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
         bottom_layout.addWidget(self.btn_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.btn_chart = QPushButton()
+        self.btn_chart.setIcon(QIcon(os.path.join(icons_dir, 'chart.svg')))
+        self.btn_chart.setFixedSize(32, 32)
+        self.btn_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_chart.setToolTip("Ver Gráfico de Contenido")
+        self.btn_chart.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 4px; } QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }")
+        self.btn_chart.clicked.connect(self.chart_clicked.emit)
+        bottom_layout.addWidget(self.btn_chart, alignment=Qt.AlignmentFlag.AlignLeft)
+
         bottom_layout.addStretch()
         layout.addLayout(bottom_layout)
 
@@ -904,6 +919,7 @@ class RetroPlugin(PluginBase):
         self._sidebar.add_library_clicked.connect(self._on_add_library)
         self._sidebar.add_rom_clicked.connect(self._on_add_rom)
         self._sidebar.settings_clicked.connect(self._on_show_settings)
+        self._sidebar.chart_clicked.connect(lambda: self.show_storage_chart(self._sidebar))
 
         self._left_page = RetroLeftView()
         self._right_page = RetroRightView()

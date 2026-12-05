@@ -313,5 +313,71 @@ class PluginBase(QObject, metaclass=PluginBaseMeta):
         """Abre un archivo local usando el programa predeterminado del sistema."""
         open_local_file(full_path)
 
+    def show_storage_chart(self, parent_widget=None, target_subdir: Optional[str] = None, custom_title: Optional[str] = None):
+        """Muestra el gráfico de contenido y espacio en disco ocupado por el plugin actual."""
+        agenda_path = getattr(self, 'agenda_path', None) or self.get_agenda_path()
+        if not agenda_path or not os.path.exists(agenda_path):
+            return
+
+        subdir = target_subdir or self.get_id()
+        plugin_dir = os.path.join(agenda_path, subdir)
+        os.makedirs(plugin_dir, exist_ok=True)
+
+        agenda_name = os.path.basename(agenda_path) or "Agenda"
+        section_name = custom_title or self.get_name()
+
+        root_items = []
+        total_size = 0
+        total_files = 0
+        total_folders = 0
+
+        try:
+            for entry in os.scandir(plugin_dir):
+                size = 0
+                is_dir = False
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        is_dir = True
+                        total_folders += 1
+                        for root, dirs, files in os.walk(entry.path):
+                            total_folders += len(dirs)
+                            total_files += len(files)
+                            for f in files:
+                                try:
+                                    size += os.path.getsize(os.path.join(root, f))
+                                except (OSError, PermissionError):
+                                    pass
+                    elif entry.is_file(follow_symlinks=False):
+                        total_files += 1
+                        size = entry.stat().st_size
+
+                    total_size += size
+                    root_items.append({'name': entry.name, 'size': size, 'is_dir': is_dir})
+                except (OSError, PermissionError):
+                    pass
+        except (OSError, PermissionError):
+            pass
+
+        root_items.sort(key=lambda x: x['size'], reverse=True)
+
+        item = {
+            'name': f"{section_name} ({agenda_name})",
+            'storage_stats': {
+                'total_bytes': total_size,
+                'used_bytes': total_size,
+                'free_bytes': 0,
+                'total_files': total_files,
+                'total_folders': total_folders,
+                'root_items': root_items,
+                'scanned_path': plugin_dir,
+                'include_files': True
+            }
+        }
+
+        from plugins.respaldos.dialogs import DiskUsageChartDialog
+        parent = parent_widget or getattr(self, '_sidebar', None) or getattr(self, 'sidebar_widget', None)
+        dlg = DiskUsageChartDialog(parent, item=item)
+        dlg.exec()
+
     def __repr__(self) -> str:
         return f"<Plugin: {self.get_name()} ({self.get_id()})>"

@@ -24,7 +24,8 @@ from plugins.laboratorio.dialogs import (
     CalibrationLogDialog, LabSettingsDialog, CheckListManagerDialog, 
     CheckListEventDialog, CheckListViewDialog, AnalysisDialog, CalculationDialog,
     ProjectDialog, ProjectCalculationDialog, ComponentPDFExportDialog,
-    InstrumentPDFExportDialog, ToolPDFExportDialog
+    InstrumentPDFExportDialog, ToolPDFExportDialog, PinoutViewerDialog,
+    get_component_dir
 )
 from plugins.laboratorio.pdf_export import (
     generate_component_pdf, get_component_datasheets_and_docs,
@@ -456,6 +457,15 @@ class LabLeftView(QWidget):
         self.scroll_layout.addStretch()
 
 
+class DoubleClickLabel(QLabel):
+    double_clicked = pyqtSignal()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.double_clicked.emit()
+        super().mouseDoubleClickEvent(event)
+
+
 class LabRightView(QWidget):
     """Vista de la página derecha (Ficha Técnica y Registro de Calibración/Datasheet)."""
 
@@ -465,6 +475,7 @@ class LabRightView(QWidget):
     open_single_page_requested = pyqtSignal(dict, dict) # calculation, item_analysis
     open_single_page_right_requested = pyqtSignal(dict, str) # item, module_type
     open_instrument_records_requested = pyqtSignal(dict) # item_instrument
+    open_pdf_doc_requested = pyqtSignal(dict, str) # doc_dict, full_path
     item_loaded = pyqtSignal(object, str) # item, module_type
 
     def __init__(self, parent=None):
@@ -473,6 +484,12 @@ class LabRightView(QWidget):
         self.setStyleSheet('background: transparent;')
         self.current_item = None
         self.module_type = 'components'
+        self.pinout_view_mode = 'in_card'
+        self.pdf_open_mode = 'integrated'
+        self._showing_pinout = False
+        self._component_pixmap = None
+        self._pinout_pixmap = None
+        self._pinout_full_path = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -486,6 +503,7 @@ class LabRightView(QWidget):
         self.hdr_frame.setStyleSheet("background-color: #FFFFFF; border: 1px solid #A0A0A0;")
         hdr_layout = QHBoxLayout(self.hdr_frame)
         hdr_layout.setContentsMargins(10, 0, 10, 0)
+        hdr_layout.setSpacing(6)
         
         self.lbl_title = QLabel("Ficha Técnica y Registro")
         self.lbl_title.setStyleSheet("font-weight: bold; font-size: 13px; color: #8B0000; border: none; background: transparent;")
@@ -493,13 +511,25 @@ class LabRightView(QWidget):
 
         icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
 
-        self.btn_single_page = QPushButton(" Pantalla")
+        self.btn_single_page = QPushButton()
         self.btn_single_page.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'panoramic.svg'), color_hex="#0D47A1", size=16))
+        self.btn_single_page.setFixedSize(28, 26)
+        self.btn_single_page.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_single_page.setToolTip("Mostrar el contenido de la página derecha en modo de página única (pantalla completa)")
-        self.btn_single_page.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; font-weight: bold; color: #0D47A1; padding: 4px 8px; border-radius: 4px; font-size: 11px; } QPushButton:hover { background-color: #BBDEFB; }")
+        self.btn_single_page.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
         self.btn_single_page.clicked.connect(self._on_single_page_clicked)
         self.btn_single_page.setVisible(False)
         hdr_layout.addWidget(self.btn_single_page)
+
+        self.btn_pinout = QPushButton()
+        self.btn_pinout.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'pinout.svg'), color_hex="#0D47A1", size=16))
+        self.btn_pinout.setFixedSize(28, 26)
+        self.btn_pinout.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pinout.setToolTip("Mostrar / Ocultar Pinout del componente")
+        self.btn_pinout.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
+        self.btn_pinout.clicked.connect(self._on_pinout_clicked)
+        self.btn_pinout.setVisible(False)
+        hdr_layout.addWidget(self.btn_pinout)
 
         self.btn_records = QPushButton(" Registros")
         self.btn_records.setIcon(QIcon(os.path.join(icons_dir, 'notes_dark.svg')))
@@ -545,10 +575,11 @@ class LabRightView(QWidget):
         self.card_info.setStyleSheet("QFrame { background-color: rgba(255,255,255,0.85); border: 1px solid #D0C070; border-radius: 6px; padding: 10px; }")
         ci_layout = QVBoxLayout(self.card_info)
 
-        self.img_preview = QLabel()
+        self.img_preview = DoubleClickLabel()
         self.img_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.img_preview.setMaximumHeight(160)
         self.img_preview.setStyleSheet("border: 1px solid #DDD; background: #FAFAFA; border-radius: 4px;")
+        self.img_preview.double_clicked.connect(self._on_img_preview_double_clicked)
         ci_layout.addWidget(self.img_preview)
 
         self.lbl_detail_text = QLabel()
@@ -933,6 +964,7 @@ class LabRightView(QWidget):
         # 2. Contenedor de Registros de Instrumentos (Modo Registros)
         self.instrument_records_container = InstrumentRecordsContainer()
         self.instrument_records_container.item_updated.connect(lambda it: self.item_updated.emit(it, 'instruments'))
+        self.instrument_records_container.open_pdf_doc_requested.connect(self.open_pdf_doc_requested.emit)
         self.stack.addWidget(self.instrument_records_container)
 
         layout.addWidget(self.stack, 1)
@@ -983,9 +1015,104 @@ class LabRightView(QWidget):
         if self.current_item:
             self.open_single_page_right_requested.emit(self.current_item, self.module_type)
 
+    def _update_pinout_button_style(self):
+        icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
+        has_pinout = self._pinout_pixmap is not None and not self._pinout_pixmap.isNull()
+        if self._showing_pinout and has_pinout and self.pinout_view_mode == 'in_card':
+            self.btn_pinout.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'pinout.svg'), color_hex="#FFFFFF", size=16))
+            self.btn_pinout.setStyleSheet(
+                "QPushButton { border: 1px solid #0D47A1; background: #1976D2; color: #FFFFFF; padding: 4px; border-radius: 4px; } "
+                "QPushButton:hover { background-color: #1565C0; }"
+            )
+            self.btn_pinout.setToolTip("Mostrando Pinout (Clic para volver a la imagen del componente)")
+        else:
+            self.btn_pinout.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'pinout.svg'), color_hex="#0D47A1", size=16))
+            self.btn_pinout.setStyleSheet(
+                "QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } "
+                "QPushButton:hover { background-color: #BBDEFB; }"
+            )
+            if has_pinout:
+                if self.pinout_view_mode == 'in_window':
+                    self.btn_pinout.setToolTip("Ver Pinout del componente en ventana")
+                else:
+                    self.btn_pinout.setToolTip("Mostrar Pinout del componente en la ficha")
+            else:
+                self.btn_pinout.setToolTip("Pinout del componente (Sin imagen de Pinout asignada)")
+
+    def _update_preview_display(self):
+        self._update_pinout_button_style()
+        if self.module_type == 'components' and self._showing_pinout and self._pinout_pixmap and not self._pinout_pixmap.isNull():
+            self.img_preview.setPixmap(
+                self._pinout_pixmap.scaled(300, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+            self.img_preview.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.img_preview.setToolTip("Doble clic para abrir la imagen del Pinout en una ventana")
+            self.img_preview.setVisible(True)
+        elif self._component_pixmap and not self._component_pixmap.isNull():
+            self.img_preview.setPixmap(
+                self._component_pixmap.scaled(300, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+            self.img_preview.setCursor(Qt.CursorShape.ArrowCursor)
+            self.img_preview.setToolTip("")
+            self.img_preview.setVisible(True)
+        else:
+            self.img_preview.clear()
+            self.img_preview.setCursor(Qt.CursorShape.ArrowCursor)
+            self.img_preview.setToolTip("")
+            self.img_preview.setVisible(False)
+
+    def _on_img_preview_double_clicked(self):
+        if (
+            self.module_type == 'components'
+            and self._showing_pinout
+            and self.current_item
+            and self._pinout_full_path
+            and os.path.exists(self._pinout_full_path)
+        ):
+            dlg = PinoutViewerDialog(
+                self.current_item.get('name', 'Componente'),
+                self._pinout_full_path,
+                parent=self.window()
+            )
+            dlg.exec()
+
+    def _on_pinout_clicked(self):
+        if not self.current_item or self.module_type != 'components':
+            return
+        if not self._pinout_pixmap or self._pinout_pixmap.isNull() or not self._pinout_full_path:
+            QMessageBox.information(
+                self,
+                "Pinout no asignado",
+                "Este componente no tiene un archivo de imagen de Pinout asignado.\n\n"
+                "Puedes agregarlo desde el botón 'Editar' del componente en el campo 'Pinout (Imagen)'."
+            )
+            return
+
+        if getattr(self, 'pinout_view_mode', 'in_card') == 'in_window':
+            self._showing_pinout = False
+            self._update_preview_display()
+            dlg = PinoutViewerDialog(
+                self.current_item.get('name', 'Componente'),
+                self._pinout_full_path,
+                parent=self.window()
+            )
+            dlg.exec()
+        else:
+            if self.info_stack.currentIndex() != 0:
+                icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
+                self.info_stack.setCurrentIndex(0)
+                self.btn_toggle_view.setText("Movimientos")
+                self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#333333", size=16))
+            self._showing_pinout = not self._showing_pinout
+            self._update_preview_display()
+
     def set_item(self, item: dict, module_type: str, agenda_path: str = None):
         self.current_item = item
         self.module_type = module_type
+        self._showing_pinout = False
+        self._component_pixmap = None
+        self._pinout_pixmap = None
+        self._pinout_full_path = None
         if agenda_path: self.agenda_path = agenda_path
         cur_agenda = getattr(self, 'agenda_path', None)
 
@@ -996,11 +1123,13 @@ class LabRightView(QWidget):
         if not item:
             self.stack.setCurrentIndex(0)
             self.btn_single_page.setVisible(False)
+            self.btn_pinout.setVisible(False)
             self.btn_toggle_view.setVisible(False)
             self.btn_records.setVisible(False)
             return
 
         self.btn_single_page.setVisible(True)
+        self.btn_pinout.setVisible(module_type == 'components')
         self.stack.setCurrentIndex(1)
         self.info_stack.setCurrentIndex(0)
         self.btn_toggle_view.setText("Movimientos")
@@ -1160,11 +1289,11 @@ class LabRightView(QWidget):
                                 bib_img_path = full
                         else:
                             if os.path.exists(full):
-                                assigned_docs_list.append((d.get('name'), d.get('type'), full))
+                                assigned_docs_list.append((d.get('name'), d.get('type'), full, d))
 
         # Buscar el primer PDF si no hay imagen
         bib_pdf_path = None
-        for d_name, d_type, d_path in assigned_docs_list:
+        for d_name, d_type, d_path, _d_obj in assigned_docs_list:
             if d_path.lower().endswith('.pdf'):
                 bib_pdf_path = d_path
                 break
@@ -1173,8 +1302,7 @@ class LabRightView(QWidget):
         if bib_img_path and os.path.exists(bib_img_path):
             pix = load_image_pixmap(bib_img_path)
             if not pix.isNull():
-                self.img_preview.setPixmap(pix.scaled(300, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-                self.img_preview.setVisible(True)
+                self._component_pixmap = pix
                 preview_loaded = True
 
         if not preview_loaded and bib_pdf_path and os.path.exists(bib_pdf_path):
@@ -1188,23 +1316,51 @@ class LabRightView(QWidget):
                     fmt = QImage.Format.Format_RGBA8888 if pix.alpha else QImage.Format.Format_RGB888
                     qimg = QImage(pix.samples, pix.width, pix.height, pix.stride, fmt)
                     pixmap = QPixmap.fromImage(qimg.copy())
-                    self.img_preview.setPixmap(pixmap.scaled(300, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-                    self.img_preview.setVisible(True)
+                    self._component_pixmap = pixmap
                     preview_loaded = True
             except Exception as e:
                 print(f"Error cargando preview PDF en laboratorio: {e}")
 
-        if not preview_loaded:
-            self.img_preview.setVisible(False)
+        if module_type == 'components' and item.get('pinout_image'):
+            pinout_rel = item.get('pinout_image').strip()
+            if pinout_rel:
+                full_pinout = os.path.join(cur_agenda, pinout_rel) if cur_agenda and not os.path.isabs(pinout_rel) else pinout_rel
+                if not os.path.exists(full_pinout) and os.path.exists(pinout_rel):
+                    full_pinout = pinout_rel
+                if not os.path.exists(full_pinout) and cur_agenda:
+                    comp_dir = get_component_dir(cur_agenda, item)
+                    alt_pinout = os.path.join(comp_dir, os.path.basename(pinout_rel))
+                    if os.path.exists(alt_pinout):
+                        full_pinout = alt_pinout
+                if os.path.exists(full_pinout) and os.path.isfile(full_pinout):
+                    if cur_agenda:
+                        old_pinouts_dir = os.path.abspath(os.path.join(cur_agenda, 'laboratorio', 'pinouts'))
+                        try:
+                            if os.path.commonpath([os.path.abspath(full_pinout), old_pinouts_dir]) == old_pinouts_dir:
+                                import shutil
+                                comp_dir = get_component_dir(cur_agenda, item)
+                                dest_pinout = os.path.join(comp_dir, os.path.basename(full_pinout))
+                                shutil.move(full_pinout, dest_pinout)
+                                full_pinout = dest_pinout
+                                item['pinout_image'] = os.path.relpath(dest_pinout, cur_agenda)
+                                self.item_updated.emit(item, 'components')
+                        except Exception:
+                            pass
+                    p_pix = load_image_pixmap(full_pinout)
+                    if not p_pix.isNull():
+                        self._pinout_pixmap = p_pix
+                        self._pinout_full_path = full_pinout
+
+        self._update_preview_display()
 
         if not assigned_docs_list and not bib_img_path:
             self.bib_files_frame.setVisible(False)
         else:
             self.bib_files_frame.setVisible(True)
-            for d_name, d_type, d_path in assigned_docs_list:
+            for d_name, d_type, d_path, d_obj in assigned_docs_list:
                 btn_d = QPushButton(f"{d_type} - {d_name}")
                 btn_d.setStyleSheet("QPushButton { text-align: left; background: #E0F2F1; color: #004D40; font-weight: bold; padding: 4px 8px; border: 1px solid #80CBC4; border-radius: 4px; font-size: 11px; } QPushButton:hover { background: #B2DFDB; }")
-                btn_d.clicked.connect(lambda checked, p=d_path: open_local_file(p))
+                btn_d.clicked.connect(lambda checked, d=d_obj, p=d_path: self._on_assigned_doc_clicked(d, p))
                 self.bib_files_layout.addWidget(btn_d)
 
         self.lbl_detail_text.setText(txt)
@@ -1286,19 +1442,55 @@ class LabRightView(QWidget):
                 
         self.calc_layout.addStretch()
 
-    def _open_msds(self):
-        url = self.btn_action_msds.property("msds_url")
-        if url:
+    def _on_assigned_doc_clicked(self, doc: dict, path: str):
+        if path and path.lower().endswith(('.pdf', '.epub')) and getattr(self, 'pdf_open_mode', 'integrated') == 'integrated':
+            self.open_pdf_doc_requested.emit(doc, path)
+        else:
+            open_local_file(path)
+
+    def _open_local_or_url(self, raw_url: str, default_type: str = 'Documento'):
+        if not raw_url:
+            return
+        url = str(raw_url).strip()
+        if url.startswith("http://") or url.startswith("https://"):
+            QDesktopServices.openUrl(QUrl(url))
+            return
+
+        cur_agenda = getattr(self, 'agenda_path', None)
+        local_p = None
+        if os.path.isabs(url) and os.path.exists(url):
+            local_p = url
+        elif cur_agenda and os.path.exists(os.path.join(cur_agenda, url)):
+            local_p = os.path.join(cur_agenda, url)
+        elif cur_agenda and os.path.exists(os.path.join(cur_agenda, 'biblioteca', url)):
+            local_p = os.path.join(cur_agenda, 'biblioteca', url)
+
+        if local_p:
+            if local_p.lower().endswith(('.pdf', '.epub')) and getattr(self, 'pdf_open_mode', 'integrated') == 'integrated':
+                rel = os.path.relpath(local_p, cur_agenda) if cur_agenda else local_p
+                item_name = self.current_item.get('name', 'Elemento') if self.current_item else 'Elemento'
+                doc_dict = {
+                    'name': f"{default_type} - {item_name}",
+                    'type': default_type,
+                    'relative_path': rel
+                }
+                self.open_pdf_doc_requested.emit(doc_dict, local_p)
+            else:
+                open_local_file(local_p)
+        else:
             if not (url.startswith("http://") or url.startswith("https://") or url.startswith("file://")):
                 url = "https://" + url
             QDesktopServices.openUrl(QUrl(url))
 
+    def _open_msds(self):
+        url = self.btn_action_msds.property("msds_url")
+        if url:
+            self._open_local_or_url(url, default_type='Hoja de Seguridad')
+
     def _open_document(self):
         url = self.btn_action_doc.property("doc_url")
         if url:
-            if not (url.startswith("http://") or url.startswith("https://") or url.startswith("file://")):
-                url = "https://" + url
-            QDesktopServices.openUrl(QUrl(url))
+            self._open_local_or_url(url, default_type='Datasheet / Manual')
 
     def _refresh_history_table(self, history_list: list):
         self.log_table.setRowCount(0)
@@ -1830,13 +2022,16 @@ class LabRightSinglePageViewer(QWidget):
     """
     close_requested = pyqtSignal()
     item_updated = pyqtSignal(dict, str)
+    open_pdf_doc_requested = pyqtSignal(dict, str)
 
-    def __init__(self, item: dict, module_type: str, agenda_path: str, lists: dict = None, parent=None):
+    def __init__(self, item: dict, module_type: str, agenda_path: str, lists: dict = None, pinout_view_mode: str = 'in_card', pdf_open_mode: str = 'integrated', parent=None):
         super().__init__(parent)
         self.item = item
         self.module_type = module_type
         self.agenda_path = agenda_path
         self.lists = lists or {}
+        self.pinout_view_mode = pinout_view_mode
+        self.pdf_open_mode = pdf_open_mode
         self._setup_ui()
 
     def _setup_ui(self):
@@ -1883,10 +2078,13 @@ class LabRightSinglePageViewer(QWidget):
 
         # Vista interna de la página derecha adaptada a pantalla completa
         self.right_view = LabRightView()
+        self.right_view.pinout_view_mode = self.pinout_view_mode
+        self.right_view.pdf_open_mode = self.pdf_open_mode
         self.right_view.hdr_frame.setVisible(False)
         self.right_view.btn_single_page.setVisible(False)
         self.right_view.layout().setContentsMargins(5, 5, 5, 5)
         self.right_view.item_updated.connect(self.item_updated.emit)
+        self.right_view.open_pdf_doc_requested.connect(self.open_pdf_doc_requested.emit)
         self.right_view.set_item(self.item, self.module_type, self.agenda_path)
 
         layout.addWidget(self.right_view, 1)
@@ -1905,6 +2103,7 @@ class LaboratorioSidebar(QWidget):
     add_analysis_clicked = pyqtSignal()
     add_project_clicked = pyqtSignal()
     settings_clicked = pyqtSignal()
+    chart_clicked = pyqtSignal()
     manage_checklists_clicked = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -2056,10 +2255,13 @@ class LaboratorioSidebar(QWidget):
 
         layout.addStretch()
 
-        # 4. Botón de engranaje inferior izquierdo
+        # 4. Botones inferiores (configuración y gráfico de contenido)
         bottom_layout = QHBoxLayout()
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setSpacing(4)
+
         self.btn_settings = QPushButton()
-        self.btn_settings.setIcon(QIcon(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons', 'settings.svg')))
+        self.btn_settings.setIcon(QIcon(os.path.join(icons_dir, 'settings.svg')))
         self.btn_settings.setFixedSize(32, 32)
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_settings.setToolTip("Configurar Laboratorio")
@@ -2069,6 +2271,19 @@ class LaboratorioSidebar(QWidget):
         """)
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
         bottom_layout.addWidget(self.btn_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.btn_chart = QPushButton()
+        self.btn_chart.setIcon(QIcon(os.path.join(icons_dir, 'chart.svg')))
+        self.btn_chart.setFixedSize(32, 32)
+        self.btn_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_chart.setToolTip("Ver Gráfico de Contenido")
+        self.btn_chart.setStyleSheet("""
+            QPushButton { border: none; background: transparent; border-radius: 4px; }
+            QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }
+        """)
+        self.btn_chart.clicked.connect(self.chart_clicked.emit)
+        bottom_layout.addWidget(self.btn_chart, alignment=Qt.AlignmentFlag.AlignLeft)
+
         bottom_layout.addStretch()
         layout.addLayout(bottom_layout)
 
@@ -2099,6 +2314,7 @@ class LaboratorioPlugin(PluginBase):
         self._sidebar.add_analysis_clicked.connect(self._on_add_analysis)
         self._sidebar.add_project_clicked.connect(self._on_add_project)
         self._sidebar.settings_clicked.connect(self._on_show_settings)
+        self._sidebar.chart_clicked.connect(lambda: self.show_storage_chart(self._sidebar))
         self._sidebar.manage_checklists_clicked.connect(self._on_manage_checklists)
 
         # Pages
@@ -2117,6 +2333,7 @@ class LaboratorioPlugin(PluginBase):
         self._right_page.open_single_page_requested.connect(self._on_open_single_page)
         self._right_page.open_single_page_right_requested.connect(self._on_open_right_single_page)
         self._right_page.open_instrument_records_requested.connect(self._on_open_instrument_records)
+        self._right_page.open_pdf_doc_requested.connect(self._on_open_pdf_doc)
         self._right_page.instrument_records_container.single_page_requested.connect(self._on_toggle_specs_single_page)
         self._right_page.instrument_records_container.open_structure_editor_requested.connect(self._on_open_structure_editor)
         self._right_page.instrument_records_container.open_guide_runner_requested.connect(self._on_open_guide_runner)
@@ -2176,14 +2393,14 @@ class LaboratorioPlugin(PluginBase):
 
     def _on_add_component(self):
         lists = self._data.setdefault('lists', dict(DEFAULT_LISTS))
-        dlg = ComponentDialog(lists=lists, parent=self._sidebar.window())
+        dlg = ComponentDialog(lists=lists, parent=self._sidebar.window(), agenda_path=getattr(self, 'agenda_path', None))
         if dlg.exec() and dlg.item_data:
             self._data.setdefault('components', []).append(dlg.item_data)
             self.active_module = 'components'
             self._is_modified = True
             self._current_page = 9999
             self._update_views()
-            self._right_page.set_item(dlg.item_data, 'components')
+            self._right_page.set_item(dlg.item_data, 'components', getattr(self, 'agenda_path', None))
 
     def _on_add_instrument(self):
         lists = self._data.setdefault('lists', dict(DEFAULT_LISTS))
@@ -2255,7 +2472,7 @@ class LaboratorioPlugin(PluginBase):
         lists = self._data.setdefault('lists', dict(DEFAULT_LISTS))
         old_name = item.get('name')
         if module_type == 'components':
-            dlg = ComponentDialog(item_to_edit=item, lists=lists, parent=self._sidebar.window())
+            dlg = ComponentDialog(item_to_edit=item, lists=lists, parent=self._sidebar.window(), agenda_path=getattr(self, 'agenda_path', None))
         elif module_type == 'instruments':
             dlg = InstrumentDialog(item_to_edit=item, lists=lists, parent=self._sidebar.window())
         elif module_type == 'calibrators':
@@ -2302,7 +2519,7 @@ class LaboratorioPlugin(PluginBase):
                                         
                     self._is_modified = True
                     self._update_views()
-                    self._right_page.set_item(dlg.item_data, module_type)
+                    self._right_page.set_item(dlg.item_data, module_type, getattr(self, 'agenda_path', None))
 
     def _on_add_calculation(self, item_analysis: dict):
         if not item_analysis: return
@@ -2380,6 +2597,9 @@ class LaboratorioPlugin(PluginBase):
             editor = SchematicEditorWidget(calc, item_analysis, self.agenda_path, parent=self._left_page.editor_container)
         elif calc_type == 'Documentación Biblioteca':
             editor = LibraryDocViewerWidget(calc, item_analysis, self.agenda_path, parent=self._left_page.editor_container)
+            editor.open_pdf_doc_requested.connect(
+                lambda doc, fp, c=calc, ia=item_analysis: self._on_open_pdf_doc(doc, fp, return_to_calc=(c, ia))
+            )
         else:
             editor = CalculationEditorWidget(calc, item_analysis, self.agenda_path, sub_folder=sub_folder, parent=self._left_page.editor_container)
         
@@ -2414,7 +2634,13 @@ class LaboratorioPlugin(PluginBase):
             if child and child.widget():
                 child.widget().deleteLater()
 
-        viewer = LabRightSinglePageViewer(item, module_type, self.agenda_path, lists=self._data.get('lists', {}), parent=self._left_page.editor_container)
+        viewer = LabRightSinglePageViewer(
+            item, module_type, self.agenda_path,
+            lists=self._data.get('lists', {}),
+            pinout_view_mode=self._data.get('pinout_view_mode', 'in_card'),
+            pdf_open_mode=self._data.get('pdf_open_mode', 'integrated'),
+            parent=self._left_page.editor_container
+        )
 
         def _close():
             self._left_page.stack.setCurrentIndex(0)
@@ -2431,6 +2657,9 @@ class LaboratorioPlugin(PluginBase):
 
         viewer.close_requested.connect(_close)
         viewer.item_updated.connect(_on_updated)
+        viewer.open_pdf_doc_requested.connect(
+            lambda doc, fp, it=item, mt=module_type: self._on_open_pdf_doc(doc, fp, return_to_right_single=(it, mt))
+        )
 
         self._left_page.editor_layout.addWidget(viewer)
         self._left_page.stack.setCurrentIndex(1)
@@ -2542,11 +2771,95 @@ class LaboratorioPlugin(PluginBase):
                 self._right_page.instrument_records_container.item, self.agenda_path
             )
 
+    def _on_open_pdf_doc(self, doc_item: dict, full_path: str, return_to_right_single=None, return_to_calc=None):
+        if not full_path or not os.path.exists(full_path):
+            open_local_file(full_path)
+            return
+
+        pdf_mode = self._data.get('pdf_open_mode', 'integrated')
+        if pdf_mode == 'system' or not full_path.lower().endswith(('.pdf', '.epub')):
+            open_local_file(full_path)
+            return
+
+        if not getattr(self, 'agenda_path', None):
+            open_local_file(full_path)
+            return
+
+        prev_stack_idx = self._left_page.stack.currentIndex()
+
+        while self._left_page.editor_layout.count():
+            child = self._left_page.editor_layout.takeAt(0)
+            if child and child.widget():
+                child.widget().deleteLater()
+
+        doc_dict = dict(doc_item) if doc_item else {}
+        if not doc_dict.get('relative_path'):
+            try:
+                doc_dict['relative_path'] = os.path.relpath(full_path, self.agenda_path)
+            except Exception:
+                doc_dict['relative_path'] = full_path
+        if not doc_dict.get('name'):
+            doc_dict['name'] = os.path.basename(full_path)
+
+        from plugins.biblioteca.doc_viewer import DocViewerSinglePageWidget
+        viewer = DocViewerSinglePageWidget(doc_dict, self.agenda_path, initial_page=1, parent=self._left_page.editor_container)
+        if hasattr(viewer, 'btn_back'):
+            viewer.btn_back.setToolTip("Volver a Laboratorio")
+
+        def _persist_bib_field(field_name: str, val_list: list):
+            doc_dict[field_name] = val_list
+            if doc_item is not None and isinstance(doc_item, dict):
+                doc_item[field_name] = val_list
+            if getattr(self, 'agenda_path', None) and doc_dict.get('id'):
+                bib_path = DataStore.get_plugin_data_path(self.agenda_path, 'biblioteca')
+                bib_data = DataStore.load(bib_path)
+                if bib_data and 'documents' in bib_data:
+                    changed = False
+                    for d in bib_data['documents']:
+                        if d.get('id') == doc_dict.get('id'):
+                            d[field_name] = val_list
+                            changed = True
+                            break
+                    if changed:
+                        DataStore.save(bib_path, bib_data)
+
+        viewer.bookmarks_updated.connect(lambda bms: _persist_bib_field('bookmarks', bms))
+        viewer.articles_updated.connect(lambda arts: _persist_bib_field('articles', arts))
+
+        def _close_pdf():
+            while self._left_page.editor_layout.count():
+                child = self._left_page.editor_layout.takeAt(0)
+                if child and child.widget():
+                    child.widget().deleteLater()
+            if return_to_right_single:
+                it, mt = return_to_right_single
+                self._on_open_right_single_page(it, mt)
+            elif return_to_calc:
+                c, ia = return_to_calc
+                self._on_open_single_page(c, ia)
+            elif prev_stack_idx == 2:
+                self._left_page.stack.setCurrentIndex(2)
+                self.single_page_requested.emit(False)
+            else:
+                self._left_page.stack.setCurrentIndex(0)
+                self.single_page_requested.emit(False)
+
+        viewer.back_requested.connect(_close_pdf)
+
+        self._left_page.editor_layout.addWidget(viewer)
+        self._left_page.stack.setCurrentIndex(1)
+        self.single_page_requested.emit(True)
+
     def _on_show_settings(self):
         lists = self._data.setdefault('lists', dict(DEFAULT_LISTS))
         dlg = LabSettingsDialog(lists=lists, plugin_data=self._data, parent=self._sidebar.window())
         if dlg.exec():
             self._is_modified = True
+            self._right_page.pinout_view_mode = self._data.get('pinout_view_mode', 'in_card')
+            self._right_page.pdf_open_mode = self._data.get('pdf_open_mode', 'integrated')
+            if self._right_page.current_item and self.active_module == 'components':
+                self._right_page._showing_pinout = False
+                self._right_page._update_preview_display()
             self._update_views()
             if getattr(self, 'agenda_path', None):
                 self.save_data(self.agenda_path)
@@ -2920,6 +3233,8 @@ class LaboratorioPlugin(PluginBase):
         
         self._right_page.agenda_path = self.agenda_path
         self._right_page.lists = self._data['lists']
+        self._right_page.pinout_view_mode = self._data.get('pinout_view_mode', 'in_card')
+        self._right_page.pdf_open_mode = self._data.get('pdf_open_mode', 'integrated')
         self._update_views()
         self._is_modified = False
 

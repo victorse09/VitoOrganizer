@@ -251,17 +251,19 @@ class PieChartWidget(QFrame):
 
         total = sum(s['value'] for s in self.slices)
         if total <= 0:
-            return
-
-        start_angle = 90 * 16 # Iniciar en las 12 en punto
-        for s in self.slices:
-            span_angle = int((s['value'] / total) * 360 * 16)
-            if span_angle == 0 and s['value'] > 0:
-                span_angle = 1
-            painter.setPen(QPen(QColor("#1e1e2e"), 1.5))
-            painter.setBrush(QBrush(s['color']))
-            painter.drawPie(chart_rect, start_angle, span_angle)
-            start_angle += span_angle
+            painter.setPen(QPen(QColor("#313244"), 2))
+            painter.setBrush(QBrush(QColor("#2a2b3d")))
+            painter.drawEllipse(chart_rect)
+        else:
+            start_angle = 90 * 16 # Iniciar en las 12 en punto
+            for s in self.slices:
+                span_angle = int((s['value'] / total) * 360 * 16)
+                if span_angle == 0 and s['value'] > 0:
+                    span_angle = 1
+                painter.setPen(QPen(QColor("#1e1e2e"), 1.5))
+                painter.setBrush(QBrush(s['color']))
+                painter.drawPie(chart_rect, start_angle, span_angle)
+                start_angle += span_angle
 
         # Anillo interior (Donut)
         hole_size = size * 0.45

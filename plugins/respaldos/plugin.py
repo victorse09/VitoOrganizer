@@ -23,6 +23,7 @@ class RespaldosSidebar(QWidget):
     search_changed = pyqtSignal(str)
     add_disk_clicked = pyqtSignal()
     settings_clicked = pyqtSignal()
+    chart_clicked = pyqtSignal()
     sort_changed = pyqtSignal(str)
 
     def __init__(self, parent=None):
@@ -63,13 +64,27 @@ class RespaldosSidebar(QWidget):
         layout.addStretch()
 
         bottom_layout = QHBoxLayout()
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setSpacing(4)
+
         self.btn_settings = QPushButton()
         self.btn_settings.setIcon(QIcon(os.path.join(icons_dir, 'settings.svg')))
         self.btn_settings.setFixedSize(32, 32)
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.setToolTip("Configurar Respaldos")
         self.btn_settings.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 4px; } QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }")
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
         bottom_layout.addWidget(self.btn_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.btn_chart = QPushButton()
+        self.btn_chart.setIcon(QIcon(os.path.join(icons_dir, 'chart.svg')))
+        self.btn_chart.setFixedSize(32, 32)
+        self.btn_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_chart.setToolTip("Ver Gráfico de Contenido")
+        self.btn_chart.setStyleSheet("QPushButton { border: none; background: transparent; border-radius: 4px; } QPushButton:hover { background-color: rgba(255, 255, 255, 0.15); }")
+        self.btn_chart.clicked.connect(self.chart_clicked.emit)
+        bottom_layout.addWidget(self.btn_chart, alignment=Qt.AlignmentFlag.AlignLeft)
+
         bottom_layout.addStretch()
         layout.addLayout(bottom_layout)
 
@@ -488,6 +503,7 @@ class RespaldosPlugin(PluginBase):
         self.sidebar_widget.add_disk_clicked.connect(self._on_add_disk)
         self.sidebar_widget.search_changed.connect(self._on_search)
         self.sidebar_widget.settings_clicked.connect(self._on_settings)
+        self.sidebar_widget.chart_clicked.connect(lambda: self.show_storage_chart(self.sidebar_widget))
         self.sidebar_widget.sort_changed.connect(self._on_sort_changed)
 
         self.left_view.item_selected.connect(self._on_item_selected)

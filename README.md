@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-2.12-blue.svg" alt="Versión 2.12">
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-2.14-blue.svg" alt="Versión 2.14">
   <img src="https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg" alt="Python 3">
   <img src="https://img.shields.io/badge/GUI-PyQt6-green.svg" alt="PyQt6">
   <img src="https://img.shields.io/badge/Plataforma-Linux-orange.svg" alt="Linux">
@@ -52,16 +52,24 @@ Catálogo documental organizado por categorías (datasheets, manuales, revistas,
 - **Notas y Canvas Libre:** Bloc de notas enriquecido y lienzo gráfico con soporte multimedia.
 - **Control de Gastos:** Registro financiero, ingresos/egresos y estadísticas.
 
-### 🔬 Laboratorio de Electrónica e Instrumentación
-- **Gestión de Instrumentos:** Banco de instrumentos con especificaciones técnicas detalladas (rangos, resolución, exactitud, cuentas).
+### 🔬 Laboratorio, Proyectos Retro y Suite de Editores Técnicos (v2.14)
+- **Gestión de Instrumentos y Pinout:** Banco de instrumentos y componentes con especificaciones técnicas detalladas, imagen de **Pinout** alternable en ficha o en ventana dedicada, y exportación a PDF.
 - **Calibradores y Patrones:** Dispositivos de referencia patrón, control de tolerancias e importación/exportación a Excel/CSV.
 - **Guías de Calibración:** Procedimientos paso a paso con escalas de contraste y fórmulas matemáticas LaTeX.
-- **Editor Esquemático:** Creación interactiva de circuitos y diagramas electrónicos.
-- **Gestión de Proyectos:** Módulos de prototipado, listas de materiales (BOM) y documentación asociada.
+- **Suite Unificada de Editores en Proyectos (Laboratorio y Retro):**
+  - **Procesador de Textos Multipágina (`tools/word_editor.py`):** Diseño tipo MS Word / LibreOffice Writer con regla horizontal en cm, hojas Carta/A4/A3/A5, cinta SVG, tablas, imágenes, LaTeX y exportación PDF.
+  - **Editor de Texto Plano (`tools/plain_text_editor.py`):** Hoja centrada sin formato HTML, numeración de líneas opcional, buscar/reemplazar y utilidades UTF-8.
+  - **Editor de Código IDE (`tools/code_editor.py`):** Estilo VSCode / Sublime Text con minimapa, esquema de símbolos, 4 temas y soporte para 12 lenguajes.
+  - **Editor de Mapas Mentales (`tools/mindmap_editor.py`):** Auto-layouts (árbol, radial, organigrama), curvas Bézier y exportación PNG/PDF.
+  - **Editor de Diagramas de Flujo (`tools/flowchart_editor.py`):** Estilo Draw.io con enrutamiento ortogonal, puertos cardinales e importación/exportación `.drawio`.
+  - **Editor de Dibujo (`tools/paint_editor.py`):** Estilo MS Paint / KolourPaint con paleta de 24 colores, formas, relleno scanline y transformaciones.
+  - **Editor de Diagramas Esquemáticos (`tools/schematic_editor.py`):** Librería IEEE/IEC ocultable por categorías con miniaturas en vivo, netlist, BOM y exportación PNG/PDF.
+  - **Visor y Editor CAD 3D STL / G-Code (`tools/stl_editor.py`):** Redimensionado, divisor por plano para impresión 3D, aperturas circulares/rectangulares, pestañas y pilares de tornillos para gabinetes.
+  - **Visor y Editor PCB KiCad / Gerber (`tools/pcb_editor.py`):** Edición, escalamiento, división de placas y **generador de imagen BMP 1:1 para grabado láser en Rayforge**.
 - **Bodega de Componentes:** Control de stock e inventario de piezas electrónicas.
 
 ### 📚 Biblioteca, Visor PDF/EPUB y Formato Propio `.doki`
-- **Visor Integrado de Libros y Revistas:** Motor PyMuPDF de alto rendimiento con modo de página única o flujo vertical continuo.
+- **Visor Integrado de Libros y Revistas:** Motor PyMuPDF de alto rendimiento con modo de página única o flujo vertical continuo, barra lateral persistente entre sesiones y edición directa de nombres de marcadores y artículos.
 - **Herramientas de Lectura:** Zoom con ajuste al ancho/alto, rotación 90°, panel de miniaturas y marcadores personalizados.
 - **Extracción de Artículos:** Convierte rangos de páginas de revistas o libros en archivos PDF independientes.
 - **OCR y Recorte de Áreas:** Reconocimiento de texto en páginas completas o secciones seleccionadas.
@@ -97,7 +105,7 @@ pip install pymupdf
 
 1. Clona el repositorio:
    ```bash
-   git clone https://github.com/tu-usuario/VitoOrganizer.git
+   git clone https://github.com/victorse09/VitoOrganizer.git
    cd VitoOrganizer
    ```
 
@@ -118,12 +126,17 @@ El proyecto incluye un script de empaquetado automático para generar instalador
 ```
 
 Los instaladores resultantes se generarán en la carpeta `dist/`:
-- **Paquete Debian:** `dist/vitoorganizer_2.12.deb`
-- **Paquete Flatpak:** `dist/vitoorganizer_2.12.flatpak`
+- **Paquete Debian:** `dist/vitoorganizer_2.14.deb`
+- **Paquete Flatpak:** `dist/vitoorganizer_2.14.flatpak`
 
 Para instalar el paquete `.deb`:
 ```bash
-sudo dpkg -i dist/vitoorganizer_2.12.deb
+sudo apt install ./dist/vitoorganizer_2.14.deb
+```
+
+Para instalar el paquete `.flatpak`:
+```bash
+flatpak install --user ./dist/vitoorganizer_2.14.flatpak
 ```
 
 ---
@@ -147,10 +160,11 @@ VitoOrganizer/
 │   ├── gastos/         # Control presupuestario
 │   ├── biblioteca/     # Biblioteca, visor PDF/EPUB, traductor y editor .doki
 │   ├── laboratorio/    # Laboratorio, esquemas, proyectos y calibradores
+│   ├── retro/          # Proyectos retro, preservación y editores técnicos
 │   ├── bodega/         # Control de stock de componentes
 │   └── respaldos/      # Copias de seguridad
 ├── resources/          # Iconos SVG vectoriales, fuentes y texturas
-├── tools/              # Calculadora, asistente IA, conversor y fórmulas LaTeX
+├── tools/              # Suite de editores (Word, Código, Flujo, STL, PCB, etc.), calculadora e IA
 ├── main.py             # Punto de entrada de la aplicación
 └── build_packages.sh   # Script generador de paquetes (.deb / .flatpak)
 ```

@@ -4,14 +4,30 @@
 # =============================================================================
 
 from PyQt6.QtCore import Qt, QDate, QTime
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, 
     QTextEdit, QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
     QFormLayout, QMessageBox, QDateEdit, QTabWidget, QWidget, 
-    QListWidget, QInputDialog, QListWidgetItem, QRadioButton, QButtonGroup, QGroupBox
+    QListWidget, QInputDialog, QListWidgetItem, QRadioButton, QButtonGroup, QGroupBox,
+    QFileDialog, QScrollArea, QFrame
 )
 import os
+import shutil
+from plugins.plugin_base import IMAGE_FILE_FILTER, load_image_pixmap
+
+def get_component_dir(agenda_path: str, item: dict) -> str:
+    """Devuelve y asegura la existencia del directorio de almacenamiento del componente en laboratorio/componentes/."""
+    if not agenda_path or not item:
+        return ""
+    safe_name = "".join([c for c in item.get('name', 'Componente') if c.isalnum() or c in (' ', '_', '-')]).strip() or 'Componente'
+    safe_name = safe_name.replace(" ", "_")
+    item_id = item.get('id', 'comp')
+    folder_name = f"{item_id}_{safe_name}"
+    comp_dir = os.path.join(agenda_path, 'laboratorio', 'componentes', folder_name)
+    os.makedirs(comp_dir, exist_ok=True)
+    return comp_dir
+
 
 def ask_spanish_confirmation(parent, title: str, text: str) -> bool:
     """Muestra un mensaje de confirmación con botones en español ('Sí' y 'No')."""
@@ -28,15 +44,16 @@ def ask_spanish_confirmation(parent, title: str, text: str) -> bool:
 
 class ComponentDialog(QDialog):
     """Diálogo para crear o editar un componente electrónico."""
-    def __init__(self, item_to_edit: dict = None, lists: dict = None, parent=None):
+    def __init__(self, item_to_edit: dict = None, lists: dict = None, parent=None, agenda_path: str = None):
         super().__init__(parent)
         self.item_to_edit = item_to_edit
         self.lists = lists or {}
+        self.agenda_path = agenda_path
         self.item_data = None
         self.is_delete = False
 
         self.setWindowTitle("Editar Componente Electrónico" if item_to_edit else "Nuevo Componente Electrónico")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
         self._setup_ui()
 
     def _setup_ui(self):
@@ -115,6 +132,25 @@ class ComponentDialog(QDialog):
         if self.item_to_edit: self.datasheet_input.setText(self.item_to_edit.get('datasheet', ''))
         form.addRow("Datasheet (URL/Ruta):", self.datasheet_input)
 
+        pinout_row_layout = QHBoxLayout()
+        pinout_row_layout.setContentsMargins(0, 0, 0, 0)
+        pinout_row_layout.setSpacing(6)
+        self.pinout_input = QLineEdit()
+        self.pinout_input.setPlaceholderText("Ruta a archivo de imagen con el Pinout...")
+        if self.item_to_edit:
+            self.pinout_input.setText(self.item_to_edit.get('pinout_image', ''))
+        pinout_row_layout.addWidget(self.pinout_input, 1)
+
+        icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
+        self.btn_browse_pinout = QPushButton("Examinar...")
+        self.btn_browse_pinout.setIcon(QIcon(os.path.join(icons_dir, 'open_folder.svg')))
+        self.btn_browse_pinout.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_browse_pinout.setToolTip("Seleccionar archivo de imagen con el Pinout del componente")
+        self.btn_browse_pinout.clicked.connect(self._browse_pinout_image)
+        pinout_row_layout.addWidget(self.btn_browse_pinout)
+
+        form.addRow("Pinout (Imagen):", pinout_row_layout)
+
         layout.addLayout(form)
 
         btn_layout = QHBoxLayout()
@@ -136,6 +172,16 @@ class ComponentDialog(QDialog):
         btn_layout.addWidget(btn_save)
         layout.addLayout(btn_layout)
 
+    def _browse_pinout_image(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar Imagen de Pinout del Componente",
+            "",
+            IMAGE_FILE_FILTER
+        )
+        if file_path:
+            self.pinout_input.setText(file_path)
+
     def _delete(self):
         if ask_spanish_confirmation(self, "Confirmar Eliminación", f"¿Estás seguro de que deseas eliminar '{self.item_to_edit.get('name')}'?\nEl elemento se moverá a la Papelera."):
             self.is_delete = True
@@ -147,8 +193,49 @@ class ComponentDialog(QDialog):
             self.name_input.setFocus()
             return
 
-        self.item_data = {
-            'id': self.item_to_edit.get('id') if self.item_to_edit else f"comp_{QDate.currentDate().toString('yyyyMMdd')}_{QTime.currentTime().toString('hhmmsszzz')}",
+        comp_id = self.item_to_edit.get('id') if self.item_to_edit else f"comp_{QDate.currentDate().toString('yyyyMMdd')}_{QTime.currentTime().toString('hhmmsszzz')}"
+        pinout_val = self.pinout_input.text().strip()
+
+        if self.agenda_path and self.item_to_edit:
+            old_name = self.item_to_edit.get('name', '')
+            if old_name and old_name != name:
+                old_safe = "".join([c for c in old_name if c.isalnum() or c in (' ', '_', '-')]).strip().replace(" ", "_") or 'Componente'
+                new_safe = "".join([c for c in name if c.isalnum() or c in (' ', '_', '-')]).strip().replace(" ", "_") or 'Componente'
+                old_comp_dir = os.path.join(self.agenda_path, 'laboratorio', 'componentes', f"{comp_id}_{old_safe}")
+                new_comp_dir = os.path.join(self.agenda_path, 'laboratorio', 'componentes', f"{comp_id}_{new_safe}")
+                if os.path.exists(old_comp_dir) and not os.path.exists(new_comp_dir):
+                    try:
+                        shutil.move(old_comp_dir, new_comp_dir)
+                        if pinout_val and not os.path.isabs(pinout_val):
+                            old_rel_prefix = os.path.relpath(old_comp_dir, self.agenda_path)
+                            new_rel_prefix = os.path.relpath(new_comp_dir, self.agenda_path)
+                            if pinout_val.startswith(old_rel_prefix):
+                                pinout_val = new_rel_prefix + pinout_val[len(old_rel_prefix):]
+                    except Exception:
+                        pass
+
+        if pinout_val and self.agenda_path:
+            full_candidate = pinout_val if os.path.isabs(pinout_val) else os.path.join(self.agenda_path, pinout_val)
+            if os.path.exists(full_candidate) and os.path.isfile(full_candidate):
+                comp_dir = get_component_dir(self.agenda_path, {'id': comp_id, 'name': name})
+                dest_path = os.path.join(comp_dir, os.path.basename(full_candidate))
+                try:
+                    if os.path.abspath(full_candidate) != os.path.abspath(dest_path):
+                        shutil.copy2(full_candidate, dest_path)
+                        # Si provenía de la carpeta temporal antigua laboratorio/pinouts/, limpiar el archivo antiguo
+                        old_pinouts_dir = os.path.abspath(os.path.join(self.agenda_path, 'laboratorio', 'pinouts'))
+                        try:
+                            if os.path.commonpath([os.path.abspath(full_candidate), old_pinouts_dir]) == old_pinouts_dir:
+                                os.remove(full_candidate)
+                        except Exception:
+                            pass
+                    pinout_val = os.path.relpath(dest_path, self.agenda_path)
+                except Exception:
+                    pass
+
+        self.item_data = dict(self.item_to_edit) if self.item_to_edit else {}
+        self.item_data.update({
+            'id': comp_id,
             'name': name,
             'type': self.type_combo.currentText(),
             'category': self.category_combo.currentText().strip(),
@@ -159,9 +246,134 @@ class ComponentDialog(QDialog):
             'tested': self.tested_check.isChecked(),
             'condition': self.condition_combo.currentText(),
             'datasheet': self.datasheet_input.text().strip(),
+            'pinout_image': pinout_val,
             'movements': self.item_to_edit.get('movements', []) if self.item_to_edit else []
-        }
+        })
         self.accept()
+
+
+class PinoutViewerDialog(QDialog):
+    """Ventana emergente para visualizar la imagen del Pinout de un componente."""
+    def __init__(self, component_name: str, image_path: str, parent=None):
+        super().__init__(parent)
+        self.component_name = component_name
+        self.image_path = image_path
+        self._orig_pixmap = load_image_pixmap(image_path)
+        self._zoom_factor = 1.0
+        self._fit_mode = True
+
+        self.setWindowTitle(f"Pinout de Componente — {component_name}")
+        self.setMinimumSize(560, 440)
+        self.resize(680, 520)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        # Cabecera con título y controles de zoom
+        hdr_layout = QHBoxLayout()
+        lbl_title = QLabel(f"<b style='font-size:14px; color:#cdd6f4;'>Pinout: {self.component_name}</b>")
+        lbl_title.setStyleSheet("background: transparent; border: none;")
+        hdr_layout.addWidget(lbl_title, 1)
+
+        btn_zoom_out = QPushButton("−")
+        btn_zoom_out.setFixedSize(30, 26)
+        btn_zoom_out.setToolTip("Alejar imagen")
+        btn_zoom_out.clicked.connect(lambda: self._change_zoom(0.8))
+        hdr_layout.addWidget(btn_zoom_out)
+
+        btn_fit = QPushButton("Ajustar")
+        btn_fit.setFixedHeight(26)
+        btn_fit.setToolTip("Ajustar imagen al tamaño de la ventana")
+        btn_fit.clicked.connect(self._set_fit_mode)
+        hdr_layout.addWidget(btn_fit)
+
+        btn_zoom_in = QPushButton("+")
+        btn_zoom_in.setFixedSize(30, 26)
+        btn_zoom_in.setToolTip("Acercar imagen")
+        btn_zoom_in.clicked.connect(lambda: self._change_zoom(1.25))
+        hdr_layout.addWidget(btn_zoom_in)
+
+        layout.addLayout(hdr_layout)
+
+        # Área de visualización con fondo claro para diagramas con transparencia
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setStyleSheet("""
+            QScrollArea {
+                background-color: #FFFFFF;
+                border: 1px solid #45475a;
+                border-radius: 6px;
+            }
+        """)
+
+        self.img_label = QLabel()
+        self.img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.img_label.setStyleSheet("background-color: #FFFFFF; color: #333333; padding: 10px;")
+        self.scroll.setWidget(self.img_label)
+        layout.addWidget(self.scroll, 1)
+
+        # Botón cerrar
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        btn_close = QPushButton("Cerrar")
+        btn_close.setObjectName("primaryButton")
+        btn_close.setDefault(True)
+        btn_close.clicked.connect(self.accept)
+        btn_layout.addWidget(btn_close)
+        layout.addLayout(btn_layout)
+
+        self._render_image()
+
+    def _set_fit_mode(self):
+        self._fit_mode = True
+        self._zoom_factor = 1.0
+        self._render_image()
+
+    def _change_zoom(self, factor: float):
+        if self._orig_pixmap.isNull():
+            return
+        if self._fit_mode:
+            vp = self.scroll.viewport().size()
+            avail_w = max(100, vp.width() - 24)
+            avail_h = max(100, vp.height() - 24)
+            ratio_w = avail_w / max(1, self._orig_pixmap.width())
+            ratio_h = avail_h / max(1, self._orig_pixmap.height())
+            self._zoom_factor = min(ratio_w, ratio_h)
+            self._fit_mode = False
+        self._zoom_factor = max(0.2, min(5.0, self._zoom_factor * factor))
+        self._render_image()
+
+    def _render_image(self):
+        if self._orig_pixmap.isNull():
+            self.img_label.setText("No se pudo cargar la imagen del Pinout.")
+            return
+        if self._fit_mode:
+            vp = self.scroll.viewport().size()
+            avail_w = max(200, vp.width() - 24)
+            avail_h = max(160, vp.height() - 24)
+            scaled = self._orig_pixmap.scaled(
+                avail_w, avail_h,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            self.img_label.setPixmap(scaled)
+        else:
+            target_w = max(50, int(self._orig_pixmap.width() * self._zoom_factor))
+            target_h = max(50, int(self._orig_pixmap.height() * self._zoom_factor))
+            scaled = self._orig_pixmap.scaled(
+                target_w, target_h,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            self.img_label.setPixmap(scaled)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._fit_mode:
+            self._render_image()
 
 
 class InstrumentDialog(QDialog):
@@ -693,8 +905,8 @@ class LabSettingsDialog(QDialog):
     """Diálogo de configuración del Laboratorio con soporte para edición de listas."""
     def __init__(self, lists: dict = None, plugin_data: dict = None, parent=None):
         super().__init__(parent)
-        self.lists = lists or {}
-        self.plugin_data = plugin_data or {}
+        self.lists = lists if lists is not None else {}
+        self.plugin_data = plugin_data if plugin_data is not None else {}
         self.setWindowTitle("Configuración de Laboratorio")
         self.setMinimumWidth(500)
         self.setMinimumHeight(400)
@@ -792,6 +1004,38 @@ class LabSettingsDialog(QDialog):
         sort_layout.addWidget(self.sort_combo)
         sort_layout.addStretch()
         info_layout.addLayout(sort_layout)
+
+        pinout_layout = QHBoxLayout()
+        pinout_layout.addWidget(QLabel("Botón de PINOUT:"))
+        self.pinout_mode_combo = QComboBox()
+        self.pinout_mode_combo.addItems([
+            "Ver en Ficha",
+            "En Ventana"
+        ])
+        pinout_map = {'in_card': 0, 'in_window': 1}
+        current_pinout_mode = self.plugin_data.get('pinout_view_mode', 'in_card')
+        self.pinout_mode_combo.setCurrentIndex(pinout_map.get(current_pinout_mode, 0))
+        self.pinout_mode_combo.currentIndexChanged.connect(self._on_pinout_mode_changed)
+
+        pinout_layout.addWidget(self.pinout_mode_combo)
+        pinout_layout.addStretch()
+        info_layout.addLayout(pinout_layout)
+
+        pdf_open_layout = QHBoxLayout()
+        pdf_open_layout.addWidget(QLabel("Apertura de archivos PDF:"))
+        self.pdf_open_combo = QComboBox()
+        self.pdf_open_combo.addItems([
+            "Visor Integrado",
+            "Visor del Sistema"
+        ])
+        pdf_open_map = {'integrated': 0, 'system': 1}
+        current_pdf_mode = self.plugin_data.get('pdf_open_mode', 'integrated')
+        self.pdf_open_combo.setCurrentIndex(pdf_open_map.get(current_pdf_mode, 0))
+        self.pdf_open_combo.currentIndexChanged.connect(self._on_pdf_open_mode_changed)
+
+        pdf_open_layout.addWidget(self.pdf_open_combo)
+        pdf_open_layout.addStretch()
+        info_layout.addLayout(pdf_open_layout)
         
         info_layout.addStretch()
 
@@ -854,6 +1098,14 @@ class LabSettingsDialog(QDialog):
     def _on_sort_changed(self):
         sort_map_rev = {0: 'alpha_asc', 1: 'alpha_desc', 2: 'date_asc', 3: 'date_desc'}
         self.plugin_data['sort_order'] = sort_map_rev.get(self.sort_combo.currentIndex(), 'alpha_asc')
+
+    def _on_pinout_mode_changed(self):
+        pinout_map_rev = {0: 'in_card', 1: 'in_window'}
+        self.plugin_data['pinout_view_mode'] = pinout_map_rev.get(self.pinout_mode_combo.currentIndex(), 'in_card')
+
+    def _on_pdf_open_mode_changed(self):
+        pdf_map_rev = {0: 'integrated', 1: 'system'}
+        self.plugin_data['pdf_open_mode'] = pdf_map_rev.get(self.pdf_open_combo.currentIndex(), 'integrated')
 
     def _on_list_changed(self):
         self.items_list.clear()

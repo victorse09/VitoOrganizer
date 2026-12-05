@@ -28,6 +28,7 @@ class CalendarSidebar(QWidget):
     view_changed = pyqtSignal(str) # 'day', 'week', 'month', 'semester', 'year'
     add_event_clicked = pyqtSignal()
     settings_clicked = pyqtSignal()
+    chart_clicked = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -109,8 +110,11 @@ class CalendarSidebar(QWidget):
         layout.addLayout(views_layout)
         layout.addStretch()
 
-        # 5. Botón de engranaje inferior izquierdo para configuración del calendario
+        # 5. Botones inferiores (configuración y gráfico de contenido)
         bottom_layout = QHBoxLayout()
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setSpacing(4)
+
         self.btn_settings = QPushButton()
         self.btn_settings.setIcon(self._get_icon('settings.svg'))
         self.btn_settings.setFixedSize(32, 32)
@@ -122,6 +126,19 @@ class CalendarSidebar(QWidget):
         """)
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
         bottom_layout.addWidget(self.btn_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.btn_chart = QPushButton()
+        self.btn_chart.setIcon(self._get_icon('chart.svg'))
+        self.btn_chart.setFixedSize(32, 32)
+        self.btn_chart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_chart.setToolTip("Ver Gráfico de Contenido")
+        self.btn_chart.setStyleSheet("""
+            QPushButton { border: none; background: transparent; border-radius: 4px; }
+            QPushButton:hover { background-color: #45475a; }
+        """)
+        self.btn_chart.clicked.connect(self.chart_clicked.emit)
+        bottom_layout.addWidget(self.btn_chart, alignment=Qt.AlignmentFlag.AlignLeft)
+
         bottom_layout.addStretch()
         layout.addLayout(bottom_layout)
 

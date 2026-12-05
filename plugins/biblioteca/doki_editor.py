@@ -28,6 +28,7 @@ from PyQt6.QtPrintSupport import QPrinter
 
 from plugins.biblioteca.doc_translator import get_themed_svg_icon
 from tools.math_renderer import FormulaDialog, latex_to_base64_img_tag, convert_math_to_rendered_html
+from tools.word_editor import WordDocumentProcessorWidget, WordPaperTextEdit
 
 
 # =============================================================================
@@ -334,17 +335,30 @@ img {{ max-width: 100%; height: auto; }}
 
     @classmethod
     def export_to_odt(cls, doki_data: dict, output_odt_path: str) -> str:
-        """Exporta el documento Doki a formato OpenDocument Text (.odt)."""
+        """Exporta el documento Doki a formato OpenDocument Text (.odt) compatible con LibreOffice Writer y MS Word."""
+        from PyQt6.QtGui import QTextDocumentWriter
         meta = doki_data.get('metadata', {})
         title = meta.get('title', 'Documento Doki')
         author = meta.get('author', 'Usuario')
+        html_src = doki_data.get('html', '')
 
-        html_text = re.sub(r'<.*?>', ' ', doki_data.get('html', ''))
+        # Intentar exportación enriquecida nativa con QTextDocumentWriter (ODF)
+        try:
+            doc = QTextDocument()
+            doc.setHtml(html_src)
+            writer = QTextDocumentWriter(output_odt_path, QByteArray(b"ODF"))
+            if writer.write(doc) and os.path.exists(output_odt_path):
+                return output_odt_path
+        except Exception:
+            pass
+
+        html_text = re.sub(r'<.*?>', ' ', html_src)
         clean_text = "\n".join([line.strip() for line in html_text.splitlines() if line.strip()])
 
+        import html as html_mod
         odt_paragraphs = ""
         for line in clean_text.splitlines():
-            odt_paragraphs += f'<text:p text:style-name="Standard">{line}</text:p>\n'
+            odt_paragraphs += f'<text:p text:style-name="Standard">{html_mod.escape(line)}</text:p>\n'
 
         manifest_xml = """<?xml version="1.0" encoding="UTF-8"?>
 <manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
@@ -357,8 +371,8 @@ img {{ max-width: 100%; height: auto; }}
 <office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
   xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.2">
   <office:meta>
-    <dc:title>{title}</dc:title>
-    <dc:creator>{author}</dc:creator>
+    <dc:title>{html_mod.escape(title)}</dc:title>
+    <dc:creator>{html_mod.escape(author)}</dc:creator>
   </office:meta>
 </office:document-meta>"""
 
@@ -367,7 +381,7 @@ img {{ max-width: 100%; height: auto; }}
   xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">
   <office:body>
     <office:text>
-      <text:h text:style-name="Heading_20_1" text:outline-level="1">{title}</text:h>
+      <text:h text:style-name="Heading_20_1" text:outline-level="1">{html_mod.escape(title)}</text:h>
       {odt_paragraphs}
     </office:text>
   </office:body>
@@ -713,7 +727,7 @@ class DokiPaperTextEdit(QTextEdit):
 # =============================================================================
 
 class DokiDocumentEditorWidget(QWidget):
-    """Editor completo de documentos Doki con paginación visual, suite de texto enriquecido y exportaciones."""
+    """Editor completo de documentos Doki con paginación visual tipo MS Word / LibreOffice Writer, suite de texto enriquecido y exportaciones."""
 
     back_requested = pyqtSignal()
     document_saved = pyqtSignal(dict)
@@ -726,22 +740,6 @@ class DokiDocumentEditorWidget(QWidget):
         self.images_cache = {}
         self.icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
 
-        self.setStyleSheet("""
-            QWidget { background-color: #1E1E2E; color: #CDD6F4; font-family: sans-serif; }
-            QFrame#toolbarFrame { background-color: #181825; border-bottom: 1px solid #313244; }
-            QPushButton { background-color: #313244; color: #CDD6F4; border: 1px solid #45475A; border-radius: 4px; padding: 4px 8px; font-size: 11px; font-weight: bold; }
-            QPushButton:hover { background-color: #45475A; color: #FFFFFF; }
-            QPushButton:checked { background-color: #1E88E5; color: #FFFFFF; border-color: #1565C0; }
-            QPushButton#btnSave { background-color: #2E7D32; color: #FFFFFF; border: none; }
-            QPushButton#btnSave:hover { background-color: #1B5E20; }
-            QPushButton#btnExport { background-color: #D84315; color: #FFFFFF; border: none; }
-            QPushButton#btnExport:hover { background-color: #BF360C; }
-            QPushButton#btnPageBreak { background-color: #0288D1; color: #FFFFFF; border: none; font-weight: bold; }
-            QPushButton#btnPageBreak:hover { background-color: #0277BD; }
-            QLineEdit, QComboBox { background-color: #1E1E2E; color: #CDD6F4; border: 1px solid #313244; border-radius: 4px; padding: 2px 6px; font-size: 11px; }
-            QTextEdit#dokiTextEdit { background-color: #FFFFFF; color: #111111; border: 1px solid #B0BEC5; border-radius: 6px; font-size: 14px; padding: 30px; line-height: 1.5; selection-background-color: #90CAF9; }
-        """)
-
         self._setup_ui()
         self._load_document_data()
 
@@ -750,37 +748,48 @@ class DokiDocumentEditorWidget(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # 1. Barra de Herramientas Superior
+        # 1. Barra Superior de Metadatos y Acciones Globales de Documento Doki
         self.toolbar_frame = QFrame()
         self.toolbar_frame.setObjectName("toolbarFrame")
+        self.toolbar_frame.setStyleSheet("""
+            QFrame#toolbarFrame { background-color: #181825; border-bottom: 1px solid #313244; }
+            QLabel { color: #CDD6F4; font-size: 11px; }
+            QLineEdit { background-color: #1E1E2E; color: #CDD6F4; border: 1px solid #313244; border-radius: 4px; padding: 3px 8px; font-size: 11px; }
+            QPushButton { background-color: #313244; color: #CDD6F4; border: 1px solid #45475A; border-radius: 4px; padding: 5px 10px; font-size: 11px; font-weight: bold; }
+            QPushButton:hover { background-color: #45475A; color: #FFFFFF; }
+            QPushButton#btnSave { background-color: #2E7D32; color: #FFFFFF; border: none; }
+            QPushButton#btnSave:hover { background-color: #1B5E20; }
+            QPushButton#btnExport { background-color: #D84315; color: #FFFFFF; border: none; }
+            QPushButton#btnExport:hover { background-color: #BF360C; }
+        """)
         tb_layout = QVBoxLayout(self.toolbar_frame)
-        tb_layout.setContentsMargins(8, 6, 8, 6)
-        tb_layout.setSpacing(5)
+        tb_layout.setContentsMargins(10, 6, 10, 6)
+        tb_layout.setSpacing(4)
 
-        # Fila 1: Volver, Título, Autor, Guardar y Exportar
+        # Fila Superior: Volver, Título, Autor, Contador de Página, Guardar y Exportar
         row1 = QHBoxLayout()
         row1.setSpacing(8)
 
         self.btn_back = QPushButton(" Volver a Biblioteca")
         self.btn_back.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'left.svg'), '#FFFFFF', 16))
-        self.btn_back.setStyleSheet("QPushButton { background-color: #45475A; color: #FFFFFF; font-weight: bold; border-radius: 4px; padding: 4px 10px; } QPushButton:hover { background-color: #585B70; }")
+        self.btn_back.setStyleSheet("QPushButton { background-color: #45475A; color: #FFFFFF; font-weight: bold; border-radius: 4px; padding: 5px 10px; } QPushButton:hover { background-color: #585B70; }")
         self.btn_back.clicked.connect(self._on_back_clicked)
         row1.addWidget(self.btn_back)
 
         row1.addWidget(QLabel("<b>Título:</b>"))
         self.txt_title = QLineEdit(self.doki_item.get('name', 'Documento Doki'))
-        self.txt_title.setMinimumWidth(220)
+        self.txt_title.setMinimumWidth(240)
         row1.addWidget(self.txt_title)
 
         row1.addWidget(QLabel("<b>Autor:</b>"))
         self.txt_author = QLineEdit(self.doki_item.get('author', 'Usuario'))
-        self.txt_author.setFixedWidth(130)
+        self.txt_author.setFixedWidth(140)
         row1.addWidget(self.txt_author)
 
         row1.addStretch()
 
-        # Contador dinámico de páginas
-        self.lbl_page_counter = QLabel("📄 Pág. 1 de 1")
+        # Contador dinámico de páginas en barra superior
+        self.lbl_page_counter = QLabel("Pág. 1 de 1")
         self.lbl_page_counter.setObjectName("lblPageCounter")
         self.lbl_page_counter.setStyleSheet("""
             QLabel#lblPageCounter {
@@ -796,7 +805,7 @@ class DokiDocumentEditorWidget(QWidget):
         self.lbl_page_counter.setToolTip("Número de página actual y total de páginas del documento")
         row1.addWidget(self.lbl_page_counter)
 
-        # Botón Guardar
+        # Botón Guardar (.doki)
         self.btn_save = QPushButton(" Guardar (.doki)")
         self.btn_save.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'save.svg'), '#FFFFFF', 14))
         self.btn_save.setObjectName("btnSave")
@@ -809,12 +818,12 @@ class DokiDocumentEditorWidget(QWidget):
         self.btn_direct_export_pdf.setObjectName("btnDirectPDF")
         self.btn_direct_export_pdf.clicked.connect(self._export_pdf)
         self.btn_direct_export_pdf.setStyleSheet("""
-            QPushButton#btnDirectPDF { background-color: #D32F2F; color: white; font-weight: bold; border-radius: 4px; padding: 4px 10px; border: none; }
+            QPushButton#btnDirectPDF { background-color: #D32F2F; color: white; font-weight: bold; border-radius: 4px; padding: 5px 10px; border: none; }
             QPushButton#btnDirectPDF:hover { background-color: #B71C1C; }
         """)
         row1.addWidget(self.btn_direct_export_pdf)
 
-        # Menú Exportar (Otros)
+        # Menú Exportar (Otros formatos: PDF, EPUB, ODT, XML)
         self.btn_export = QPushButton(" Exportar ▼")
         self.btn_export.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'new_file.svg'), '#FFFFFF', 14))
         self.btn_export.setObjectName("btnExport")
@@ -827,264 +836,31 @@ class DokiDocumentEditorWidget(QWidget):
         row1.addWidget(self.btn_export)
 
         tb_layout.addLayout(row1)
-
-        # Fila 2: Formato de Página, Orientación, Márgenes, Salto de Página y Alineación
-        row2 = QHBoxLayout()
-        row2.setSpacing(6)
-
-        # Formato de Página
-        row2.addWidget(QLabel("<b>Hoja:</b>"))
-        self.cb_page_format = QComboBox()
-        self.cb_page_format.addItems(["Carta (Predeterminado)", "Oficio", "A4", "A3", "A5"])
-        self.cb_page_format.setFixedWidth(145)
-        self.cb_page_format.currentTextChanged.connect(self._on_page_settings_changed)
-        row2.addWidget(self.cb_page_format)
-
-        # Orientación
-        self.cb_orientation = QComboBox()
-        self.cb_orientation.addItems(["Vertical", "Horizontal"])
-        self.cb_orientation.setFixedWidth(85)
-        self.cb_orientation.currentTextChanged.connect(self._on_page_settings_changed)
-        row2.addWidget(self.cb_orientation)
-
-        # Márgenes
-        self.cb_margins = QComboBox()
-        self.cb_margins.addItems(["Margen Normal (20mm)", "Margen Estrecho (10mm)", "Margen Ancho (30mm)"])
-        self.cb_margins.setFixedWidth(140)
-        self.cb_margins.currentTextChanged.connect(self._on_page_settings_changed)
-        row2.addWidget(self.cb_margins)
-
-        row2.addWidget(self._create_separator())
-
-        # Salto de Página
-        self.btn_page_break = QPushButton(" 📄 Salto de Página")
-        self.btn_page_break.setObjectName("btnPageBreak")
-        self.btn_page_break.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'document.svg'), '#FFFFFF', 13))
-        self.btn_page_break.setToolTip("Insertar Salto de Página formal para la vista y exportación a PDF")
-        self.btn_page_break.clicked.connect(self._insert_page_break)
-        row2.addWidget(self.btn_page_break)
-
-        row2.addWidget(self._create_separator())
-
-        # Alineación
-        row2.addWidget(QLabel("<b>Alineación:</b>"))
-        self.align_group = QButtonGroup(self)
-
-        self.btn_align_left = QPushButton("⇤ Izquierda")
-        self.btn_align_left.setToolTip("Alinear a la Izquierda")
-        self.btn_align_left.clicked.connect(lambda: self.editor.setAlignment(Qt.AlignmentFlag.AlignLeft))
-        row2.addWidget(self.btn_align_left)
-
-        self.btn_align_center = QPushButton("≡ Centro")
-        self.btn_align_center.setToolTip("Centrar Texto")
-        self.btn_align_center.clicked.connect(lambda: self.editor.setAlignment(Qt.AlignmentFlag.AlignCenter))
-        row2.addWidget(self.btn_align_center)
-
-        self.btn_align_right = QPushButton("⇥ Derecha")
-        self.btn_align_right.setToolTip("Alinear a la Derecha")
-        self.btn_align_right.clicked.connect(lambda: self.editor.setAlignment(Qt.AlignmentFlag.AlignRight))
-        row2.addWidget(self.btn_align_right)
-
-        self.btn_align_justify = QPushButton("≣ Justificado")
-        self.btn_align_justify.setToolTip("Justificar Texto")
-        self.btn_align_justify.clicked.connect(lambda: self.editor.setAlignment(Qt.AlignmentFlag.AlignJustify))
-        row2.addWidget(self.btn_align_justify)
-
-        row2.addWidget(self._create_separator())
-
-        # Interlineado / Separación entre líneas
-        row2.addWidget(QLabel("<b>Interlineado:</b>"))
-        self.cb_line_spacing = QComboBox()
-        self.cb_line_spacing.setToolTip("Ajustar separación entre líneas del texto seleccionado o párrafo actual")
-        self.cb_line_spacing.addItem("1.0 (Sencillo)", 100)
-        self.cb_line_spacing.addItem("1.15", 115)
-        self.cb_line_spacing.addItem("1.5 (Líneas)", 150)
-        self.cb_line_spacing.addItem("2.0 (Doble)", 200)
-        self.cb_line_spacing.addItem("2.5", 250)
-        self.cb_line_spacing.setCurrentIndex(1)  # 1.15 por defecto
-        self.cb_line_spacing.currentIndexChanged.connect(self._on_line_spacing_changed)
-        self.cb_line_spacing.setFixedWidth(115)
-        row2.addWidget(self.cb_line_spacing)
-
-        row2.addStretch()
-
-        self.btn_paste_clip = QPushButton(" Pegar Portapapeles")
-        self.btn_paste_clip.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'paste.svg'), '#CDD6F4', 12))
-        self.btn_paste_clip.clicked.connect(self._paste_clipboard)
-        row2.addWidget(self.btn_paste_clip)
-
-        tb_layout.addLayout(row2)
-
-        # Fila 3: Estilos de Fuente y Elementos Avanzados (Tablas, Imágenes, Fórmulas)
-        row3 = QHBoxLayout()
-        row3.setSpacing(4)
-
-        # Negrita, Cursiva, Subrayado, Tachado
-        self.btn_bold = QPushButton("B")
-        self.btn_bold.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        self.btn_bold.setFixedSize(26, 26)
-        self.btn_bold.clicked.connect(self._toggle_bold)
-        row3.addWidget(self.btn_bold)
-
-        self.btn_italic = QPushButton("I")
-        self.btn_italic.setFont(QFont("Segoe UI", 10, QFont.Weight.Normal, italic=True))
-        self.btn_italic.setFixedSize(26, 26)
-        self.btn_italic.clicked.connect(self._toggle_italic)
-        row3.addWidget(self.btn_italic)
-
-        self.btn_underline = QPushButton("U")
-        self.btn_underline.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        self.btn_underline.setFixedSize(26, 26)
-        self.btn_underline.clicked.connect(self._toggle_underline)
-        row3.addWidget(self.btn_underline)
-
-        row3.addWidget(self._create_separator())
-
-        # Tamaño de Fuente
-        self.cb_font_size = QComboBox()
-        self.cb_font_size.addItems(["9 pt", "10 pt", "11 pt", "12 pt", "14 pt", "16 pt", "18 pt", "24 pt", "32 pt"])
-        self.cb_font_size.setCurrentText("12 pt")
-        self.cb_font_size.setFixedWidth(75)
-        self.cb_font_size.currentTextChanged.connect(self._on_font_size_changed)
-        row3.addWidget(self.cb_font_size)
-
-        # Color de Texto y Resaltador
-        self.btn_color = QPushButton(" Color")
-        self.btn_color.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'pencil.svg'), '#CDD6F4', 12))
-        self.btn_color.clicked.connect(self._choose_color)
-        row3.addWidget(self.btn_color)
-
-        self.btn_bg_color = QPushButton(" Resaltar")
-        self.btn_bg_color.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'filter.svg'), '#CDD6F4', 12))
-        self.btn_bg_color.clicked.connect(self._choose_bg_color)
-        row3.addWidget(self.btn_bg_color)
-
-        row3.addWidget(self._create_separator())
-
-        # Listas
-        self.btn_bullet = QPushButton("• Viñetas")
-        self.btn_bullet.clicked.connect(self._insert_bullet_list)
-        row3.addWidget(self.btn_bullet)
-
-        self.btn_numbered = QPushButton("1. Numerada")
-        self.btn_numbered.clicked.connect(self._insert_numbered_list)
-        row3.addWidget(self.btn_numbered)
-
-        row3.addWidget(self._create_separator())
-
-        # Inserción de Elementos Avanzados
-        self.btn_table = QPushButton(" Tabla")
-        self.btn_table.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'table_dark.svg'), '#CDD6F4', 12))
-        self.btn_table.clicked.connect(self._insert_table_dialog)
-        row3.addWidget(self.btn_table)
-
-        self.btn_image = QPushButton(" Imagen")
-        self.btn_image.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'image_file.svg'), '#CDD6F4', 12))
-        self.btn_image.clicked.connect(self._insert_image)
-        row3.addWidget(self.btn_image)
-
-        self.btn_formula = QPushButton(" Fórmula LaTeX")
-        self.btn_formula.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'calculator.svg'), '#CDD6F4', 12))
-        self.btn_formula.clicked.connect(self._insert_formula)
-        row3.addWidget(self.btn_formula)
-
-        self.btn_code = QPushButton(" Código")
-        self.btn_code.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'software.svg'), '#CDD6F4', 12))
-        self.btn_code.setToolTip("Insertar un bloque de código formateado con resaltado")
-        self.btn_code.clicked.connect(self._insert_code_snippet)
-        row3.addWidget(self.btn_code)
-
-        row3.addStretch()
-
-        tb_layout.addLayout(row3)
         main_layout.addWidget(self.toolbar_frame)
 
-        # 2. Área Central del Editor de Texto (Hoja de Documento física con medidas y márgenes reales)
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.scroll_area.setStyleSheet("QScrollArea { background-color: #181825; border: none; }")
+        # 2. Procesador de Textos Profesional tipo MS Word / LibreOffice Writer
+        self.word_processor = WordDocumentProcessorWidget(self)
+        self.word_processor.save_requested.connect(self._save_document)
+        self.word_processor.content_changed.connect(self._sync_header_page_counter)
+        self.word_processor.editor.cursorPositionChanged.connect(self._sync_header_page_counter)
+        self.word_processor.scroll_area.verticalScrollBar().valueChanged.connect(lambda _: self._sync_header_page_counter())
 
-        self.paper_container = QWidget()
-        self.paper_container.setStyleSheet("background-color: #181825;")
-        self.paper_layout = QVBoxLayout(self.paper_container)
-        self.paper_layout.setContentsMargins(40, 30, 40, 30)
-        self.paper_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Referencias directas para total retrocompatibilidad con otros módulos
+        self.editor = self.word_processor.editor
+        self.scroll_area = self.word_processor.scroll_area
+        self.cb_page_format = self.word_processor.cb_page_format
+        self.cb_orientation = self.word_processor.cb_orientation
+        self.cb_margins = self.word_processor.cb_margins
+        self.cb_line_spacing = self.word_processor.cb_line_spacing
+        self.cb_font_size = self.word_processor.cb_font_size
 
-        self.editor = DokiPaperTextEdit()
-        self.editor.setObjectName("dokiTextEdit")
-        # Sin barra de desplazamiento interna; el contenedor y el documento crecen por páginas
-        self.editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.editor.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        main_layout.addWidget(self.word_processor, 1)
 
-        # Configurar paleta clara de hoja de papel física
-        from PyQt6.QtGui import QPalette
-        pal = self.editor.palette()
-        pal.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
-        pal.setColor(QPalette.ColorRole.Text, QColor("#111111"))
-        pal.setColor(QPalette.ColorRole.Window, QColor("#FFFFFF"))
-        pal.setColor(QPalette.ColorRole.WindowText, QColor("#111111"))
-        pal.setColor(QPalette.ColorRole.Highlight, QColor("#90CAF9"))
-        pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#000000"))
-        self.editor.setPalette(pal)
-        self.editor.viewport().setPalette(pal)
-
-        self.editor.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.editor.customContextMenuRequested.connect(self._show_editor_context_menu)
-        self.editor.viewport().installEventFilter(self)
-
-        # Conectar cambios de texto, posición del cursor y scroll para actualizar páginas y contador
-        self.editor.textChanged.connect(self._update_pages_and_counter)
-        self.editor.document().documentLayout().documentSizeChanged.connect(lambda _: self._update_pages_and_counter())
-        self.editor.cursorPositionChanged.connect(self._on_cursor_position_changed)
-        self.scroll_area.verticalScrollBar().valueChanged.connect(self._update_current_page_on_scroll)
-
-        self.editor.setStyleSheet("""
-            QTextEdit#dokiTextEdit {
-                background-color: #FFFFFF;
-                color: #111111;
-                border: 2px solid #90A4AE;
-                border-radius: 4px;
-                padding: 40px 50px;
-                font-family: 'Segoe UI', Arial, sans-serif;
-                font-size: 12pt;
-                selection-background-color: #90CAF9;
-                selection-color: #000000;
-            }
-        """)
-
-        self.editor.document().setDefaultStyleSheet("""
-            body { background-color: #FFFFFF; color: #111111; font-family: 'Segoe UI', Arial, sans-serif; font-size: 12pt; }
-            h1 { color: #1565C0; border-bottom: 2px solid #1565C0; padding-bottom: 4px; font-size: 18pt; margin-top: 18pt; margin-bottom: 9pt; }
-            h2 { color: #2E7D32; margin-top: 15pt; font-size: 15pt; margin-bottom: 7pt; }
-            h3 { color: #C2185B; margin-top: 12pt; font-size: 13pt; margin-bottom: 6pt; }
-            p { margin-bottom: 9pt; line-height: 1.5; }
-            p, span, div, li, td, th { color: #111111; }
-            pre { background-color: #282A36; color: #F8F8F2; font-family: 'Consolas', 'Courier New', monospace; font-size: 10pt; padding: 12px 16px; border-radius: 6px; border-left: 4px solid #BD93F9; margin: 12pt 0; }
-            code { font-family: 'Consolas', 'Courier New', monospace; font-size: 10pt; }
-            table { border-collapse: collapse; width: 100%; margin: 12pt 0; }
-            th, td { border: 1px solid #B0BEC5; padding: 6px 10px; }
-            th { background-color: #ECEFF1; color: #111111; font-weight: bold; }
-            .author-box { color: #555555; font-style: italic; margin-bottom: 12pt; }
-            .page-break-marker { color: #1565C0; font-weight: bold; background: #E3F2FD; margin: 15pt 0; padding: 8pt; text-align: center; border-top: 2px dashed #1E88E5; }
-        """)
-
-        self.paper_layout.addWidget(self.editor, alignment=Qt.AlignmentFlag.AlignCenter)
-        self.scroll_area.setWidget(self.paper_container)
-        main_layout.addWidget(self.scroll_area, 1)
-
-        self._base_page_w = 750
-        self._base_page_h = 960
-        self._total_pages = 1
-        self._current_page = 1
-        self._update_paper_geometry()
-
-    def _create_separator(self) -> QFrame:
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        sep.setStyleSheet("background-color: #313244; max-width: 1px; margin: 2px 4px;")
-        return sep
+    def _sync_header_page_counter(self):
+        if hasattr(self, 'word_processor') and hasattr(self, 'lbl_page_counter'):
+            curr = getattr(self.word_processor, '_current_page', 1)
+            total = getattr(self.word_processor, '_total_pages', 1)
+            self.lbl_page_counter.setText(f"Pág. {curr} de {total}")
 
     def _load_document_data(self):
         rel_path = self.doki_item.get('relative_path', '')
@@ -1097,124 +873,25 @@ class DokiDocumentEditorWidget(QWidget):
                 self.txt_title.setText(meta.get('title', self.doki_item.get('name', '')))
                 self.txt_author.setText(meta.get('author', 'Usuario'))
 
-                # Cargar configuración de hoja
                 pf = meta.get('page_format', 'Carta')
-                if pf == 'Carta': self.cb_page_format.setCurrentText("Carta (Predeterminado)")
-                elif pf in ("Oficio", "A4", "A3", "A5"): self.cb_page_format.setCurrentText(pf)
-
                 ori = meta.get('orientation', 'portrait')
-                self.cb_orientation.setCurrentText("Horizontal" if ori in ('horizontal', 'landscape') else "Vertical")
-
                 marg = meta.get('margin', 'normal')
-                if marg == 'narrow': self.cb_margins.setCurrentText("Margen Estrecho (10mm)")
-                elif marg == 'wide': self.cb_margins.setCurrentText("Margen Ancho (30mm)")
-                else: self.cb_margins.setCurrentText("Margen Normal (20mm)")
+                self.word_processor.set_page_settings(page_format=pf, orientation=ori, margin=marg)
 
-                self.editor.setHtml(self.doki_data.get('html', ''))
-                self.images_cache = self.doki_data.get('images', {})
-                self._update_paper_geometry()
+                self.images_cache = self.doki_data.get('images', {}) or {}
+                self.word_processor.images_cache = self.images_cache
+                self.word_processor.setHtml(self.doki_data.get('html', ''))
+                self._sync_header_page_counter()
             except Exception as e:
                 QMessageBox.critical(self, "Error al cargar .doki", f"No se pudo leer el archivo doki:\n{e}")
         else:
             # Documento nuevo
-            self.editor.setHtml(f"<h1>{self.txt_title.text()}</h1><p>Comienza a escribir tu documento técnico aquí...</p>")
-            self._update_paper_geometry()
-
-    def _on_page_settings_changed(self):
-        self._update_paper_geometry()
-
-    def _update_paper_geometry(self):
-        """Ajusta las dimensiones de la hoja visual según el tamaño de página y orientación."""
-        fmt_text = self.cb_page_format.currentText()
-        is_landscape = self.cb_orientation.currentText() == "Horizontal"
-
-        # Dimensiones base en pixeles proporcionales para visualización
-        if "Carta" in fmt_text:
-            w, h = (960, 750) if is_landscape else (750, 960)
-        elif "Oficio" in fmt_text:
-            w, h = (1080, 750) if is_landscape else (750, 1080)
-        elif "A4" in fmt_text:
-            w, h = (980, 700) if is_landscape else (700, 980)
-        elif "A3" in fmt_text:
-            w, h = (1200, 850) if is_landscape else (850, 1200)
-        elif "A5" in fmt_text:
-            w, h = (750, 530) if is_landscape else (530, 750)
-        else:
-            w, h = (750, 960)
-
-        self._base_page_w = w
-        self._base_page_h = h
-        self.editor.page_height = h
-
-        self.editor.setMinimumWidth(w)
-        self.editor.setMaximumWidth(w)
-        self._update_pages_and_counter()
-
-    def _update_pages_and_counter(self):
-        """Calcula el número de páginas necesarias y ajusta la altura del editor en múltiplos exactos de hoja."""
-        if not hasattr(self, '_base_page_h') or self._base_page_h <= 0:
-            return
-
-        h = self._base_page_h
-        # Contenido total renderizado por el documento
-        doc_height = self.editor.document().size().height()
-        
-        # Debemos sumar el padding superior e inferior (40px + 40px = 80px) aplicado por CSS,
-        # más un pequeño margen de seguridad de 20px (total 100px).
-        # Si no lo sumamos, QTextEdit activa el scroll interno al superar la altura de la página.
-        padding_y = 100
-        total_content_height = doc_height + padding_y
-
-        # Mínimo 1 página, y crecemos según el alto real del texto + padding
-        calculated_pages = max(1, math.ceil(total_content_height / h))
-
-        self._total_pages = calculated_pages
-        # Altura fija exactamente múltiplo del alto de página
-        self.editor.setFixedHeight(h * calculated_pages)
-        self._update_current_page_on_scroll()
-
-    def _on_cursor_position_changed(self):
-        self._update_current_page_on_scroll()
-        
-        # Mueve el scroll de la ventana principal si el cursor se sale de la vista
-        cursor = self.editor.textCursor()
-        cursor_rect = self.editor.cursorRect(cursor)
-        
-        y_in_container = self.editor.y() + cursor_rect.center().y()
-        x_in_container = self.editor.x() + cursor_rect.center().x()
-        
-        self.scroll_area.ensureVisible(x_in_container, y_in_container, 50, 100)
-
-    def _update_current_page_on_scroll(self):
-        """Determina la página actual visible según el cursor o la posición del scroll."""
-        if not hasattr(self, '_base_page_h') or self._base_page_h <= 0:
-            return
-
-        h = self._base_page_h
-        total = max(1, getattr(self, '_total_pages', 1))
-
-        # Intentar obtener la posición del cursor de texto
-        cursor = self.editor.textCursor()
-        cursor_rect = self.editor.cursorRect(cursor)
-        cursor_y = cursor_rect.center().y()
-
-        if cursor_y >= 0:
-            curr_page = int(cursor_y // h) + 1
-        else:
-            scroll_val = self.scroll_area.verticalScrollBar().value()
-            curr_page = int(scroll_val // h) + 1
-
-        curr_page = max(1, min(curr_page, total))
-        self._current_page = curr_page
-
-        if hasattr(self, 'lbl_page_counter'):
-            self.lbl_page_counter.setText(f"📄 Pág. {curr_page} de {total}")
+            self.word_processor.setHtml(f"<h1>{self.txt_title.text()}</h1><p>Comienza a escribir tu documento técnico aquí...</p>")
+            self._sync_header_page_counter()
 
     def _insert_page_break(self):
         """Inserta un salto de página formal en el documento."""
-        cursor = self.editor.textCursor()
-        cursor.insertHtml('<p style="page-break-before: always; border-top: 2px dashed #1E88E5; padding-top: 8px; margin-top: 20px; color: #1565C0; font-size: 11px; font-weight: bold; text-align: center;">--- SALTO DE PÁGINA ---</p><p><br></p>')
-        self.editor.setTextCursor(cursor)
+        self.word_processor._insert_page_break()
 
     def append_text_or_translation(self, text: str, heading: str = ""):
         """Permite insertar texto o traducciones directamente desde otros módulos."""
@@ -1224,323 +901,8 @@ class DokiDocumentEditorWidget(QWidget):
             cursor.insertHtml(f"<h3>{heading}</h3>")
         cursor.insertHtml(f"<p>{text.replace(chr(10), '<br>')}</p><br>")
         self.editor.setTextCursor(cursor)
-
-    # =========================================================================
-    # ACCIONES DE FORMATO DE TEXTO
-    # =========================================================================
-
-    def _on_line_spacing_changed(self, index: int):
-        """Ajusta el interlineado / separación entre líneas del texto seleccionado o párrafo actual."""
-        percent = self.cb_line_spacing.currentData()
-        if not percent:
-            return
-
-        cursor = self.editor.textCursor()
-        # Si no hay selección, aplicamos al bloque actual
-        cursor.beginEditBlock()
-        if not cursor.hasSelection():
-            bf = cursor.blockFormat()
-            bf.setLineHeight(percent, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-            cursor.setBlockFormat(bf)
-        else:
-            # Iterar sobre todos los bloques dentro de la selección
-            start_pos = cursor.selectionStart()
-            end_pos = cursor.selectionEnd()
-            check_cursor = QTextCursor(cursor)
-            check_cursor.setPosition(start_pos)
-            while check_cursor.position() <= end_pos:
-                bf = check_cursor.blockFormat()
-                bf.setLineHeight(percent, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-                check_cursor.setBlockFormat(bf)
-                if not check_cursor.movePosition(QTextCursor.MoveOperation.NextBlock):
-                    break
-                if check_cursor.position() > end_pos:
-                    # Si el nuevo bloque comienza después de end_pos, nos detenemos
-                    break
-        cursor.endEditBlock()
-
-    def _toggle_bold(self):
-        fmt = QTextCharFormat()
-        fmt.setFontWeight(QFont.Weight.Normal if self.editor.fontWeight() > QFont.Weight.Normal else QFont.Weight.Bold)
-        self.editor.mergeCurrentCharFormat(fmt)
-
-    def _toggle_italic(self):
-        fmt = QTextCharFormat()
-        fmt.setFontItalic(not self.editor.fontItalic())
-        self.editor.mergeCurrentCharFormat(fmt)
-
-    def _toggle_underline(self):
-        fmt = QTextCharFormat()
-        fmt.setFontUnderline(not self.editor.fontUnderline())
-        self.editor.mergeCurrentCharFormat(fmt)
-
-    def _on_font_size_changed(self, text: str):
-        try:
-            sz = int(text.replace(' pt', ''))
-            fmt = QTextCharFormat()
-            fmt.setFontPointSize(sz)
-            self.editor.mergeCurrentCharFormat(fmt)
-        except ValueError:
-            pass
-
-    def _choose_color(self):
-        col = QColorDialog.getColor(Qt.GlobalColor.black, self, "Seleccionar Color de Texto")
-        if col.isValid():
-            fmt = QTextCharFormat()
-            fmt.setForeground(col)
-            self.editor.mergeCurrentCharFormat(fmt)
-
-    def _choose_bg_color(self):
-        col = QColorDialog.getColor(QColor("#FFF9C4"), self, "Seleccionar Color de Resaltado")
-        if col.isValid():
-            fmt = QTextCharFormat()
-            fmt.setBackground(col)
-            self.editor.mergeCurrentCharFormat(fmt)
-
-    def _insert_bullet_list(self):
-        cursor = self.editor.textCursor()
-        cursor.insertList(QTextListFormat.Style.ListDisc)
-
-    def _insert_numbered_list(self):
-        cursor = self.editor.textCursor()
-        cursor.insertList(QTextListFormat.Style.ListDecimal)
-
-    def _insert_table_dialog(self):
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Insertar Tabla")
-        d_layout = QVBoxLayout(dlg)
-        
-        row_l = QHBoxLayout()
-        row_l.addWidget(QLabel("Filas:"))
-        spn_rows = QSpinBox()
-        spn_rows.setRange(1, 50)
-        spn_rows.setValue(3)
-        row_l.addWidget(spn_rows)
-
-        row_l.addWidget(QLabel("Columnas:"))
-        spn_cols = QSpinBox()
-        spn_cols.setRange(1, 20)
-        spn_cols.setValue(3)
-        row_l.addWidget(spn_cols)
-        d_layout.addLayout(row_l)
-
-        btn_box = QHBoxLayout()
-        btn_ok = QPushButton("Insertar")
-        btn_ok.clicked.connect(dlg.accept)
-        btn_cancel = QPushButton("Cancelar")
-        btn_cancel.clicked.connect(dlg.reject)
-        btn_box.addWidget(btn_cancel)
-        btn_box.addWidget(btn_ok)
-        d_layout.addLayout(btn_box)
-
-        if dlg.exec():
-            rows = spn_rows.value()
-            cols = spn_cols.value()
-            cursor = self.editor.textCursor()
-            table_fmt = QTextTableFormat()
-            table_fmt.setBorder(1)
-            table_fmt.setBorderStyle(QTextTableFormat.BorderStyle.BorderStyle_Solid)
-            table_fmt.setCellPadding(6)
-            table_fmt.setCellSpacing(0)
-            cursor.insertTable(rows, cols, table_fmt)
-
-    def _insert_code_snippet(self):
-        """Abre un diálogo para configurar e insertar un fragmento de código formateado con resaltado."""
-        dlg = CodeSnippetDialog(parent=self)
-        if dlg.exec():
-            snippet_html = dlg.get_html()
-            if snippet_html:
-                cursor = self.editor.textCursor()
-                cursor.insertHtml(snippet_html)
-                self.editor.ensureCursorVisible()
-
-    def _insert_image(self):
-        """Abre un selector de archivo y luego un diálogo de propiedades (tamaño, alineación) para insertar la imagen."""
-        filepath, _ = QFileDialog.getOpenFileName(
-            self, "Seleccionar Imagen", "", "Imágenes (*.png *.jpg *.jpeg *.webp *.avif *.svg)"
-        )
-        if not filepath:
-            return
-
-        try:
-            with open(filepath, 'rb') as f:
-                img_bytes = f.read()
-
-            # Obtener dimensiones nativas de la imagen para sugerir ancho
-            qimg = QImage.fromData(img_bytes)
-            orig_w = qimg.width() if not qimg.isNull() else 600
-
-            # Calcular ancho máximo útil de la hoja (ancho del editor menos márgenes)
-            page_max_w = max(300, self.editor.width() - 110)
-            initial_w = min(orig_w, page_max_w, 550)
-
-            prop_dlg = ImagePropertiesDialog(
-                current_width=initial_w,
-                current_align="center",
-                max_allowed_width=page_max_w,
-                parent=self
-            )
-            if not prop_dlg.exec():
-                return
-
-            chosen_w, chosen_align = prop_dlg.get_settings()
-
-            img_filename = f"img_{QTime.currentTime().toString('hhmmsszzz')}_{os.path.basename(filepath)}"
-            self.images_cache[f"images/{img_filename}"] = img_bytes
-
-            import base64
-            ext = os.path.splitext(filepath)[1].lower().replace('.', '')
-            if ext == 'jpg':
-                ext = 'jpeg'
-            b64 = base64.b64encode(img_bytes).decode('utf-8')
-            data_uri = f"data:image/{ext};base64,{b64}"
-
-            align_val = chosen_align if chosen_align in ("left", "center", "right") else "center"
-            img_html = f'<p align="{align_val}" style="margin: 8px 0;"><img src="{data_uri}" width="{chosen_w}" style="border: 1px solid #B0BEC5; border-radius: 4px;" /></p><p><br></p>'
-
-            cursor = self.editor.textCursor()
-            cursor.insertHtml(img_html)
-            self.editor.ensureCursorVisible()
-
-        except Exception as e:
-            QMessageBox.critical(self, "Error al Cargar Imagen", f"No se pudo cargar la imagen:\n{e}")
-
-    def _find_image_at_cursor(self, cursor: QTextCursor) -> tuple:
-        """
-        Detecta si el cursor actual o la posición del cursor corresponde a una imagen.
-        Devuelve (target_cursor, QTextImageFormat, block_alignment).
-        """
-        # 1. Comprobar si el carácter inmediato antes o después es una imagen
-        for move_op in (QTextCursor.MoveOperation.NoMove, QTextCursor.MoveOperation.PreviousCharacter, QTextCursor.MoveOperation.NextCharacter):
-            c = QTextCursor(cursor)
-            if move_op != QTextCursor.MoveOperation.NoMove:
-                c.movePosition(move_op)
-            c.movePosition(QTextCursor.MoveOperation.NextCharacter, QTextCursor.MoveMode.KeepAnchor)
-            fmt = c.charFormat()
-            if fmt.isImageFormat():
-                block_align = "left"
-                align_flag = c.blockFormat().alignment()
-                if align_flag & Qt.AlignmentFlag.AlignHCenter:
-                    block_align = "center"
-                elif align_flag & Qt.AlignmentFlag.AlignRight:
-                    block_align = "right"
-                return c, fmt.toImageFormat(), block_align
-
-        # 2. Comprobar si dentro del bloque actual hay un fragmento de imagen
-        blk = cursor.block()
-        if blk.isValid():
-            it = blk.begin()
-            while not it.atEnd():
-                frag = it.fragment()
-                if frag.isValid() and frag.charFormat().isImageFormat():
-                    c = QTextCursor(self.editor.document())
-                    c.setPosition(frag.position())
-                    c.setPosition(frag.position() + frag.length(), QTextCursor.MoveMode.KeepAnchor)
-                    block_align = "left"
-                    align_flag = blk.blockFormat().alignment()
-                    if align_flag & Qt.AlignmentFlag.AlignHCenter:
-                        block_align = "center"
-                    elif align_flag & Qt.AlignmentFlag.AlignRight:
-                        block_align = "right"
-                    return c, frag.charFormat().toImageFormat(), block_align
-                it += 1
-
-        return None, None, None
-
-    def _open_image_properties(self, cursor: QTextCursor, img_fmt: QTextImageFormat, current_align: str):
-        """Abre el diálogo de propiedades de imagen para editar ancho y alineación de una imagen existente."""
-        page_max_w = max(300, self.editor.width() - 110)
-        curr_w = int(img_fmt.width()) if img_fmt.width() > 0 else 450
-
-        dlg = ImagePropertiesDialog(
-            current_width=curr_w,
-            current_align=current_align,
-            max_allowed_width=page_max_w,
-            parent=self
-        )
-        if dlg.exec():
-            new_w, new_align = dlg.get_settings()
-            cursor.beginEditBlock()
-
-            # Modificar ancho de la imagen
-            new_img_fmt = QTextImageFormat(img_fmt)
-            new_img_fmt.setWidth(new_w)
-            cursor.setCharFormat(new_img_fmt)
-
-            # Modificar alineación del bloque contenedor
-            bf = cursor.blockFormat()
-            if new_align == "center":
-                bf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-            elif new_align == "right":
-                bf.setAlignment(Qt.AlignmentFlag.AlignRight)
-            else:
-                bf.setAlignment(Qt.AlignmentFlag.AlignLeft)
-            cursor.setBlockFormat(bf)
-
-            cursor.endEditBlock()
-
-    def _show_editor_context_menu(self, pos):
-        """Muestra un menú contextual inteligente enriquecido con opciones para imágenes y formato."""
-        cursor = self.editor.cursorForPosition(pos)
-        target_c, img_fmt, current_align = self._find_image_at_cursor(cursor)
-
-        menu = self.editor.createStandardContextMenu()
-
-        if img_fmt is not None:
-            menu.addSeparator()
-            img_action = menu.addAction(
-                get_themed_svg_icon(os.path.join(self.icons_dir, 'image_file.svg'), '#1565C0', 16),
-                "🖼️ Propiedades y Tamaño de Imagen..."
-            )
-            img_action.triggered.connect(lambda: self._open_image_properties(target_c, img_fmt, current_align))
-
-            align_menu = menu.addMenu("Alineación de Imagen")
-            align_left = align_menu.addAction("⇤ Alinear a la Izquierda")
-            align_center = align_menu.addAction("≡ Centrar Imagen")
-            align_right = align_menu.addAction("⇥ Alinear a la Derecha")
-
-            def apply_align(al_type):
-                target_c.beginEditBlock()
-                bf = target_c.blockFormat()
-                if al_type == "center":
-                    bf.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-                elif al_type == "right":
-                    bf.setAlignment(Qt.AlignmentFlag.AlignRight)
-                else:
-                    bf.setAlignment(Qt.AlignmentFlag.AlignLeft)
-                target_c.setBlockFormat(bf)
-                target_c.endEditBlock()
-
-            align_left.triggered.connect(lambda: apply_align("left"))
-            align_center.triggered.connect(lambda: apply_align("center"))
-            align_right.triggered.connect(lambda: apply_align("right"))
-
-        menu.exec(self.editor.viewport().mapToGlobal(pos))
-
-    def eventFilter(self, obj, event):
-        """Captura doble clic sobre imágenes para abrir directamente la ventana de propiedades/tamaño."""
-        from PyQt6.QtCore import QEvent
-        if obj == self.editor.viewport() and event.type() == QEvent.Type.MouseButtonDblClick:
-            cursor = self.editor.cursorForPosition(event.pos())
-            target_c, img_fmt, current_align = self._find_image_at_cursor(cursor)
-            if img_fmt is not None:
-                self._open_image_properties(target_c, img_fmt, current_align)
-                return True
-        return super().eventFilter(obj, event)
-
-    def _insert_formula(self):
-        dlg = FormulaDialog(parent=self)
-        if dlg.exec():
-            html_img = dlg.get_formula_html()
-            if html_img:
-                cursor = self.editor.textCursor()
-                cursor.insertHtml(html_img)
-
-    def _paste_clipboard(self):
-        cb = QGuiApplication.clipboard()
-        text = cb.text()
-        if text:
-            self.editor.insertPlainText(text)
+        self.word_processor._recalculate_pages_and_status()
+        self._sync_header_page_counter()
 
     # =========================================================================
     # GUARDADO Y EXPORTACIONES
@@ -1566,20 +928,18 @@ class DokiDocumentEditorWidget(QWidget):
             meta['author'] = self.txt_author.text().strip()
             meta['description'] = self.doki_item.get('description', '')
 
-            # Guardar configuración de hoja
-            fmt_text = self.cb_page_format.currentText()
-            meta['page_format'] = "Carta" if "Carta" in fmt_text else fmt_text
-            meta['orientation'] = "landscape" if self.cb_orientation.currentText() == "Horizontal" else "portrait"
-            
-            marg_text = self.cb_margins.currentText()
-            if "Estrecho" in marg_text: meta['margin'] = "narrow"
-            elif "Ancho" in marg_text: meta['margin'] = "wide"
-            else: meta['margin'] = "normal"
+            # Guardar configuración de hoja desde el procesador Word
+            ps = self.word_processor.get_page_settings()
+            meta['page_format'] = ps.get('page_format', 'Carta')
+            meta['orientation'] = ps.get('orientation', 'portrait')
+            meta['margin'] = ps.get('margin', 'normal')
 
             self.doki_item['name'] = meta['title']
             self.doki_item['author'] = meta['author']
 
-            html_content = self.editor.toHtml()
+            # Sincronizar caché de imágenes con las insertadas en WordDocumentProcessorWidget
+            self.images_cache.update(self.word_processor.images_cache)
+            html_content = self.word_processor.toHtml()
             DokiManager.save_doki(full_path, meta, html_content, self.images_cache)
 
             self.doki_data['metadata'] = meta

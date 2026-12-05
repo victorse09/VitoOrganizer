@@ -40,6 +40,7 @@ class CalendarioPlugin(PluginBase):
         self._sidebar.view_changed.connect(self._on_view_changed)
         self._sidebar.add_event_clicked.connect(self._on_add_event)
         self._sidebar.settings_clicked.connect(self._on_settings)
+        self._sidebar.chart_clicked.connect(lambda: self.show_storage_chart(self._sidebar))
         
         # Stacks de páginas
         self._left_stack = QStackedWidget()
@@ -98,6 +99,7 @@ class CalendarioPlugin(PluginBase):
         return self._right_stack
 
     def load_data(self, agenda_path: str):
+        self.set_agenda_path(agenda_path)
         data_path = DataStore.get_plugin_data_path(agenda_path, self.get_id())
         loaded = DataStore.load(data_path)
         if loaded:

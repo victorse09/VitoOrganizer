@@ -934,6 +934,8 @@ class InstrumentSpecificationsView(QWidget):
 class InstrumentDocView(QWidget):
     """Muestra la documentación técnica y manuales directamente relacionados al instrumento."""
 
+    open_pdf_doc_requested = pyqtSignal(dict, str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.item = None
@@ -1030,12 +1032,27 @@ class InstrumentDocView(QWidget):
         # Comprobar si es URL web o archivo local
         if url.startswith("http://") or url.startswith("https://"):
             QDesktopServices.openUrl(QUrl(url))
-        elif os.path.isabs(url) and os.path.exists(url):
-            open_local_file(url)
+            return
+
+        local_p = None
+        if os.path.isabs(url) and os.path.exists(url):
+            local_p = url
         elif self.agenda_path and os.path.exists(os.path.join(self.agenda_path, url)):
-            open_local_file(os.path.join(self.agenda_path, url))
+            local_p = os.path.join(self.agenda_path, url)
         elif self.agenda_path and os.path.exists(os.path.join(self.agenda_path, 'biblioteca', url)):
-            open_local_file(os.path.join(self.agenda_path, 'biblioteca', url))
+            local_p = os.path.join(self.agenda_path, 'biblioteca', url)
+
+        if local_p:
+            if local_p.lower().endswith(('.pdf', '.epub')):
+                rel = os.path.relpath(local_p, self.agenda_path) if self.agenda_path else local_p
+                doc_dict = {
+                    'name': f"Manual - {self.item.get('name', 'Instrumento')}",
+                    'type': 'Manuales',
+                    'relative_path': rel
+                }
+                self.open_pdf_doc_requested.emit(doc_dict, local_p)
+            else:
+                open_local_file(local_p)
         else:
             if not (url.startswith("http://") or url.startswith("https://") or url.startswith("file://")):
                 web_url = "https://" + url
@@ -1135,7 +1152,10 @@ class InstrumentDocView(QWidget):
                     target_path = p
 
         if target_path and os.path.exists(target_path):
-            open_local_file(target_path)
+            if target_path.lower().endswith(('.pdf', '.epub')):
+                self.open_pdf_doc_requested.emit(doc, target_path)
+            else:
+                open_local_file(target_path)
         else:
             QMessageBox.warning(self, "Archivo no encontrado", f"No se pudo encontrar el archivo en el disco:\n{rel_path or filename}")
 
@@ -3804,6 +3824,7 @@ class InstrumentRecordsContainer(QWidget):
     single_page_requested = pyqtSignal(bool)
     open_structure_editor_requested = pyqtSignal(dict, str)
     open_guide_runner_requested = pyqtSignal(dict, str, dict, dict)
+    open_pdf_doc_requested = pyqtSignal(dict, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -3842,6 +3863,7 @@ class InstrumentRecordsContainer(QWidget):
 
         self.view_chk.item_updated.connect(self.item_updated.emit)
         self.view_specs.single_page_requested.connect(self.single_page_requested.emit)
+        self.view_doc.open_pdf_doc_requested.connect(self.open_pdf_doc_requested.emit)
         self.view_calib.open_structure_requested.connect(self.open_structure_editor_requested.emit)
         self.view_calib.open_runner_requested.connect(self.open_guide_runner_requested.emit)
 

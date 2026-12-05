@@ -6,7 +6,7 @@
 import os
 import re
 import fitz  # PyMuPDF
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPoint, QRect, QRectF, QDate, QTime, QTimer
+from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPoint, QRect, QRectF, QDate, QTime, QTimer, QSettings
 from PyQt6.QtGui import (
     QPixmap, QImage, QIcon, QPainter, QColor, QPen, QBrush, QCursor, QFont,
     QKeySequence, QShortcut, QClipboard, QGuiApplication
@@ -362,6 +362,7 @@ class DocViewerSinglePageWidget(QWidget):
         self.active_tool_mode = 'hand'
         self.continuous_canvases = []  # List of DocPageViewCanvas for continuous view
         self.icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
+        self.qsettings = QSettings("Vitokin", "VitoOrganizerUI")
 
         self.bookmarks = list(self.item.get('bookmarks', []))
         self.articles = list(self.item.get('articles', []))
@@ -385,10 +386,10 @@ class DocViewerSinglePageWidget(QWidget):
 
         # 1. Barra de Herramientas Superior
         self.toolbar = QFrame()
-        self.toolbar.setFixedHeight(44)
+        self.toolbar.setFixedHeight(40)
         self.toolbar.setStyleSheet("""
             QFrame { background-color: #181825; border-bottom: 1px solid #313244; }
-            QPushButton { background-color: #313244; color: #CDD6F4; border: 1px solid #45475A; border-radius: 4px; padding: 4px 8px; font-size: 11px; font-weight: bold; }
+            QPushButton { background-color: #313244; color: #CDD6F4; border: 1px solid #45475A; border-radius: 4px; padding: 4px; font-size: 11px; font-weight: bold; }
             QPushButton:hover { background-color: #45475A; color: #FFFFFF; }
             QPushButton:checked { background-color: #1E88E5; color: #FFFFFF; border-color: #1565C0; }
             QLineEdit, QComboBox { background-color: #1E1E2E; color: #CDD6F4; border: 1px solid #313244; border-radius: 4px; padding: 2px 6px; font-size: 11px; }
@@ -396,19 +397,23 @@ class DocViewerSinglePageWidget(QWidget):
         """)
         tb_layout = QHBoxLayout(self.toolbar)
         tb_layout.setContentsMargins(8, 4, 8, 4)
-        tb_layout.setSpacing(5)
+        tb_layout.setSpacing(4)
 
-        # Botón Volver
-        self.btn_back = QPushButton(" Volver a Biblioteca")
-        self.btn_back.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'left.svg'), '#FFFFFF', 16))
-        self.btn_back.setStyleSheet("QPushButton { background-color: #45475A; color: #FFFFFF; font-weight: bold; border-radius: 4px; padding: 4px 10px; } QPushButton:hover { background-color: #585B70; }")
-        self.btn_back.clicked.connect(self.back_requested.emit)
-        tb_layout.addWidget(self.btn_back)
+        # Botón para colapsar panel lateral (ahora al inicio, invertido con Volver)
+        sidebar_visible = self.qsettings.value("doc_viewer/sidebar_visible", True, type=bool)
+        self.btn_toggle_sidebar = QPushButton()
+        self.btn_toggle_sidebar.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'sidebar_toggle.svg'), '#CDD6F4', 15))
+        self.btn_toggle_sidebar.setCheckable(True)
+        self.btn_toggle_sidebar.setChecked(sidebar_visible)
+        self.btn_toggle_sidebar.setFixedSize(28, 28)
+        self.btn_toggle_sidebar.setToolTip("Mostrar / Ocultar Panel Lateral")
+        self.btn_toggle_sidebar.clicked.connect(self._toggle_sidebar)
+        tb_layout.addWidget(self.btn_toggle_sidebar)
 
         # Título del archivo / Tipo
         doc_type = self.item.get('type', 'Documento')
         self.lbl_doc_title = QLabel(f"<b>{self.item.get('name', 'Documento')}</b> <span style='color:#A6ADC8;'>({doc_type})</span>")
-        self.lbl_doc_title.setMaximumWidth(220)
+        self.lbl_doc_title.setMaximumWidth(200)
         tb_layout.addWidget(self.lbl_doc_title)
 
         tb_layout.addWidget(self._create_separator())
@@ -417,7 +422,7 @@ class DocViewerSinglePageWidget(QWidget):
         self.btn_prev = QPushButton()
         self.btn_prev.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'left.svg'), '#CDD6F4', 14))
         self.btn_prev.setToolTip("Página Anterior (Flecha Izq)")
-        self.btn_prev.setFixedSize(26, 26)
+        self.btn_prev.setFixedSize(28, 28)
         self.btn_prev.clicked.connect(self._prev_page)
         tb_layout.addWidget(self.btn_prev)
 
@@ -433,7 +438,7 @@ class DocViewerSinglePageWidget(QWidget):
         self.btn_next = QPushButton()
         self.btn_next.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'right.svg'), '#CDD6F4', 14))
         self.btn_next.setToolTip("Página Siguiente (Flecha Der)")
-        self.btn_next.setFixedSize(26, 26)
+        self.btn_next.setFixedSize(28, 28)
         self.btn_next.clicked.connect(self._next_page)
         tb_layout.addWidget(self.btn_next)
 
@@ -441,18 +446,20 @@ class DocViewerSinglePageWidget(QWidget):
 
         # Modos de Visualización: Página a Página vs Vista Continua
         self.view_mode_group = QButtonGroup(self)
-        self.btn_view_single = QPushButton(" Página")
-        self.btn_view_single.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'document.svg'), '#CDD6F4', 13))
+        self.btn_view_single = QPushButton()
+        self.btn_view_single.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'document.svg'), '#CDD6F4', 15))
         self.btn_view_single.setCheckable(True)
         self.btn_view_single.setChecked(True)
+        self.btn_view_single.setFixedSize(28, 28)
         self.btn_view_single.setToolTip("Vista Página a Página individual")
         self.btn_view_single.clicked.connect(lambda: self._set_view_mode('single'))
         self.view_mode_group.addButton(self.btn_view_single)
         tb_layout.addWidget(self.btn_view_single)
 
-        self.btn_view_continuous = QPushButton(" Continua")
-        self.btn_view_continuous.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'document_dark.svg'), '#CDD6F4', 13))
+        self.btn_view_continuous = QPushButton()
+        self.btn_view_continuous.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'document_dark.svg'), '#CDD6F4', 15))
         self.btn_view_continuous.setCheckable(True)
+        self.btn_view_continuous.setFixedSize(28, 28)
         self.btn_view_continuous.setToolTip("Vista de Flujo Continuo con desplazamiento vertical")
         self.btn_view_continuous.clicked.connect(lambda: self._set_view_mode('continuous'))
         self.view_mode_group.addButton(self.btn_view_continuous)
@@ -463,102 +470,109 @@ class DocViewerSinglePageWidget(QWidget):
         # Zoom y Ajustes
         self.btn_zoom_out = QPushButton("−")
         self.btn_zoom_out.setToolTip("Reducir Zoom (Ctrl -)")
-        self.btn_zoom_out.setFixedSize(24, 24)
+        self.btn_zoom_out.setFixedSize(26, 28)
         self.btn_zoom_out.clicked.connect(self._zoom_out)
         tb_layout.addWidget(self.btn_zoom_out)
 
         self.cb_zoom = QComboBox()
         self.cb_zoom.addItems(["50%", "75%", "100%", "125%", "150%", "200%", "Ajustar Ancho", "Ajustar Alto"])
         self.cb_zoom.setCurrentText("100%")
-        self.cb_zoom.setFixedWidth(90)
+        self.cb_zoom.setFixedWidth(84)
         self.cb_zoom.currentTextChanged.connect(self._on_zoom_combo_changed)
         tb_layout.addWidget(self.cb_zoom)
 
         self.btn_zoom_in = QPushButton("+")
         self.btn_zoom_in.setToolTip("Aumentar Zoom (Ctrl +)")
-        self.btn_zoom_in.setFixedSize(24, 24)
+        self.btn_zoom_in.setFixedSize(26, 28)
         self.btn_zoom_in.clicked.connect(self._zoom_in)
         tb_layout.addWidget(self.btn_zoom_in)
 
         # Botones directos de ajuste
         self.btn_fit_width = QPushButton()
-        self.btn_fit_width.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'ruler.svg'), '#CDD6F4', 14))
+        self.btn_fit_width.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'ruler.svg'), '#CDD6F4', 15))
         self.btn_fit_width.setToolTip("Ajustar al Ancho de la Pantalla")
-        self.btn_fit_width.setFixedSize(26, 26)
+        self.btn_fit_width.setFixedSize(28, 28)
         self.btn_fit_width.clicked.connect(self._fit_width)
         tb_layout.addWidget(self.btn_fit_width)
 
         self.btn_fit_height = QPushButton()
-        self.btn_fit_height.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'panoramic.svg'), '#CDD6F4', 14))
+        self.btn_fit_height.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'panoramic.svg'), '#CDD6F4', 15))
         self.btn_fit_height.setToolTip("Ajustar a la Altura / Página Completa")
-        self.btn_fit_height.setFixedSize(26, 26)
+        self.btn_fit_height.setFixedSize(28, 28)
         self.btn_fit_height.clicked.connect(self._fit_height)
         tb_layout.addWidget(self.btn_fit_height)
 
         self.btn_rotate = QPushButton()
-        self.btn_rotate.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'sync.svg'), '#CDD6F4', 14))
+        self.btn_rotate.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'sync.svg'), '#CDD6F4', 15))
         self.btn_rotate.setToolTip("Rotar 90°")
-        self.btn_rotate.setFixedSize(26, 26)
+        self.btn_rotate.setFixedSize(28, 28)
         self.btn_rotate.clicked.connect(self._rotate_page)
         tb_layout.addWidget(self.btn_rotate)
 
         tb_layout.addWidget(self._create_separator())
 
         # Modos de herramienta
-        self.btn_mode_hand = QPushButton(" Mano")
-        self.btn_mode_hand.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'panoramic.svg'), '#CDD6F4', 13))
+        self.btn_mode_hand = QPushButton()
+        self.btn_mode_hand.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'panoramic.svg'), '#CDD6F4', 15))
         self.btn_mode_hand.setCheckable(True)
         self.btn_mode_hand.setChecked(True)
-        self.btn_mode_hand.setToolTip("Modo Desplazamiento y Lectura")
+        self.btn_mode_hand.setFixedSize(28, 28)
+        self.btn_mode_hand.setToolTip("Modo Mano: Desplazamiento y Lectura")
         self.btn_mode_hand.clicked.connect(lambda: self._set_tool_mode('hand'))
         tb_layout.addWidget(self.btn_mode_hand)
 
-        self.btn_mode_select = QPushButton(" Recortar / OCR")
-        self.btn_mode_select.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'cut.svg'), '#CDD6F4', 13))
+        self.btn_mode_select = QPushButton()
+        self.btn_mode_select.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'cut.svg'), '#CDD6F4', 15))
         self.btn_mode_select.setCheckable(True)
-        self.btn_mode_select.setToolTip("Seleccionar área para Extraer Texto (OCR) o Imagen")
+        self.btn_mode_select.setFixedSize(28, 28)
+        self.btn_mode_select.setToolTip("Recortar / OCR: Seleccionar área para Extraer Texto (OCR) o Imagen")
         self.btn_mode_select.clicked.connect(lambda: self._set_tool_mode('rect_select'))
         tb_layout.addWidget(self.btn_mode_select)
 
         tb_layout.addWidget(self._create_separator())
 
         # Acciones especiales: Marcador, OCR, Traductor, Artículo
-        self.btn_bookmark = QPushButton(" Marcar")
-        self.btn_bookmark.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'pushpin.svg'), '#FFFFFF', 13))
+        self.btn_bookmark = QPushButton()
+        self.btn_bookmark.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'pushpin.svg'), '#FFFFFF', 15))
+        self.btn_bookmark.setFixedSize(28, 28)
         self.btn_bookmark.setToolTip("Añadir o editar marcador en esta página")
-        self.btn_bookmark.setStyleSheet("QPushButton { background-color: #2E7D32; color: #FFFFFF; font-weight: bold; } QPushButton:hover { background-color: #388E3C; }")
+        self.btn_bookmark.setStyleSheet("QPushButton { background-color: #2E7D32; color: #FFFFFF; font-weight: bold; padding: 4px; } QPushButton:hover { background-color: #388E3C; }")
         self.btn_bookmark.clicked.connect(self._toggle_bookmark)
         tb_layout.addWidget(self.btn_bookmark)
 
-        self.btn_ocr_page = QPushButton(" OCR")
-        self.btn_ocr_page.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'search.svg'), '#CDD6F4', 13))
-        self.btn_ocr_page.setToolTip("Reconocer y extraer todo el texto de la página actual")
+        self.btn_ocr_page = QPushButton()
+        self.btn_ocr_page.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'search.svg'), '#CDD6F4', 15))
+        self.btn_ocr_page.setFixedSize(28, 28)
+        self.btn_ocr_page.setToolTip("Reconocer y extraer todo el texto de la página actual (OCR)")
         self.btn_ocr_page.clicked.connect(self._ocr_current_page)
         tb_layout.addWidget(self.btn_ocr_page)
 
-        self.btn_translate = QPushButton(" Traducir")
-        self.btn_translate.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'globe.svg'), '#FFFFFF', 14))
+        self.btn_translate = QPushButton()
+        self.btn_translate.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'globe.svg'), '#FFFFFF', 15))
+        self.btn_translate.setFixedSize(28, 28)
         self.btn_translate.setToolTip("Traducir texto técnico al español (IA Local / Online / Offline)")
-        self.btn_translate.setStyleSheet("QPushButton { background-color: #1565C0; color: #FFFFFF; font-weight: bold; } QPushButton:hover { background-color: #0D47A1; }")
+        self.btn_translate.setStyleSheet("QPushButton { background-color: #1565C0; color: #FFFFFF; font-weight: bold; padding: 4px; } QPushButton:hover { background-color: #0D47A1; }")
         self.btn_translate.clicked.connect(self._open_translator_dialog)
         tb_layout.addWidget(self.btn_translate)
 
-        self.btn_create_article = QPushButton(" Artículo")
-        self.btn_create_article.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'new_file.svg'), '#FFFFFF', 13))
-        self.btn_create_article.setToolTip("Seleccionar rango de páginas y exportar como nuevo PDF")
-        self.btn_create_article.setStyleSheet("QPushButton { background-color: #D84315; color: #FFFFFF; font-weight: bold; } QPushButton:hover { background-color: #E64A19; }")
+        self.btn_create_article = QPushButton()
+        self.btn_create_article.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'new_file.svg'), '#FFFFFF', 15))
+        self.btn_create_article.setFixedSize(28, 28)
+        self.btn_create_article.setToolTip("Crear Artículo: Seleccionar rango de páginas y exportar como nuevo PDF")
+        self.btn_create_article.setStyleSheet("QPushButton { background-color: #D84315; color: #FFFFFF; font-weight: bold; padding: 4px; } QPushButton:hover { background-color: #E64A19; }")
         self.btn_create_article.clicked.connect(self._show_create_article_dialog)
         tb_layout.addWidget(self.btn_create_article)
 
         tb_layout.addStretch()
 
-        # Botón para colapsar panel lateral
-        self.btn_toggle_sidebar = QPushButton(" Panel Lateral")
-        self.btn_toggle_sidebar.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'sidebar_toggle.svg'), '#CDD6F4', 13))
-        self.btn_toggle_sidebar.setCheckable(True)
-        self.btn_toggle_sidebar.setChecked(True)
-        self.btn_toggle_sidebar.clicked.connect(self._toggle_sidebar)
-        tb_layout.addWidget(self.btn_toggle_sidebar)
+        # Botón Volver / Salir del Visor (ahora a la derecha, invertido con Panel Lateral)
+        self.btn_back = QPushButton()
+        self.btn_back.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'left.svg'), '#FFFFFF', 16))
+        self.btn_back.setToolTip("Salir del Visor / Volver")
+        self.btn_back.setFixedSize(28, 28)
+        self.btn_back.setStyleSheet("QPushButton { background-color: #45475A; color: #FFFFFF; font-weight: bold; border-radius: 4px; padding: 4px; } QPushButton:hover { background-color: #585B70; }")
+        self.btn_back.clicked.connect(self.back_requested.emit)
+        tb_layout.addWidget(self.btn_back)
 
         main_layout.addWidget(self.toolbar)
 
@@ -571,6 +585,7 @@ class DocViewerSinglePageWidget(QWidget):
         self.sidebar_widget.setMinimumWidth(220)
         self.sidebar_widget.setMaximumWidth(360)
         self.sidebar_widget.setStyleSheet("background-color: #181825; border-right: 1px solid #313244;")
+        self.sidebar_widget.setVisible(sidebar_visible)
         sb_layout = QVBoxLayout(self.sidebar_widget)
         sb_layout.setContentsMargins(6, 6, 6, 6)
         sb_layout.setSpacing(6)
@@ -610,6 +625,10 @@ class DocViewerSinglePageWidget(QWidget):
         self.sidebar_stack.addWidget(self.list_thumbnails)
 
         # Tab 1: Marcadores
+        bm_tab = QWidget()
+        bm_tab_lay = QVBoxLayout(bm_tab)
+        bm_tab_lay.setContentsMargins(0, 0, 0, 0)
+        bm_tab_lay.setSpacing(4)
         self.list_bookmarks = QListWidget()
         self.list_bookmarks.setStyleSheet("""
             QListWidget { background-color: #1E1E2E; border: 1px solid #313244; border-radius: 4px; }
@@ -617,9 +636,29 @@ class DocViewerSinglePageWidget(QWidget):
             QListWidget::item:selected { background-color: #2E7D32; color: #FFFFFF; }
         """)
         self.list_bookmarks.itemClicked.connect(self._on_bookmark_clicked)
-        self.sidebar_stack.addWidget(self.list_bookmarks)
+        self.list_bookmarks.itemDoubleClicked.connect(lambda it: self._rename_bookmark_item(it))
+        self.list_bookmarks.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_bookmarks.customContextMenuRequested.connect(self._on_bookmark_context_menu)
+        bm_tab_lay.addWidget(self.list_bookmarks, 1)
+
+        bm_actions = QHBoxLayout()
+        bm_actions.setSpacing(4)
+        self.btn_rename_bm = QPushButton("Editar Nombre")
+        self.btn_rename_bm.setStyleSheet("QPushButton { background-color: #313244; color: #CDD6F4; border: 1px solid #45475A; border-radius: 4px; padding: 4px 8px; font-size: 11px; } QPushButton:hover { background-color: #45475A; }")
+        self.btn_rename_bm.clicked.connect(lambda: self._rename_bookmark_item(self.list_bookmarks.currentItem()))
+        self.btn_del_bm = QPushButton("Eliminar")
+        self.btn_del_bm.setStyleSheet("QPushButton { background-color: #5C2828; color: #F8BBD0; border: 1px solid #7F3939; border-radius: 4px; padding: 4px 8px; font-size: 11px; } QPushButton:hover { background-color: #7F3939; }")
+        self.btn_del_bm.clicked.connect(lambda: self._delete_bookmark_item(self.list_bookmarks.currentItem()))
+        bm_actions.addWidget(self.btn_rename_bm, 1)
+        bm_actions.addWidget(self.btn_del_bm)
+        bm_tab_lay.addLayout(bm_actions)
+        self.sidebar_stack.addWidget(bm_tab)
 
         # Tab 2: Artículos
+        art_tab = QWidget()
+        art_tab_lay = QVBoxLayout(art_tab)
+        art_tab_lay.setContentsMargins(0, 0, 0, 0)
+        art_tab_lay.setSpacing(4)
         self.list_articles = QListWidget()
         self.list_articles.setStyleSheet("""
             QListWidget { background-color: #1E1E2E; border: 1px solid #313244; border-radius: 4px; }
@@ -627,7 +666,23 @@ class DocViewerSinglePageWidget(QWidget):
             QListWidget::item:selected { background-color: #D84315; color: #FFFFFF; }
         """)
         self.list_articles.itemClicked.connect(self._on_article_clicked)
-        self.sidebar_stack.addWidget(self.list_articles)
+        self.list_articles.itemDoubleClicked.connect(lambda it: self._rename_article_item(it))
+        self.list_articles.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_articles.customContextMenuRequested.connect(self._on_article_context_menu)
+        art_tab_lay.addWidget(self.list_articles, 1)
+
+        art_actions = QHBoxLayout()
+        art_actions.setSpacing(4)
+        self.btn_rename_art = QPushButton("Editar Nombre")
+        self.btn_rename_art.setStyleSheet("QPushButton { background-color: #313244; color: #CDD6F4; border: 1px solid #45475A; border-radius: 4px; padding: 4px 8px; font-size: 11px; } QPushButton:hover { background-color: #45475A; }")
+        self.btn_rename_art.clicked.connect(lambda: self._rename_article_item(self.list_articles.currentItem()))
+        self.btn_del_art = QPushButton("Eliminar")
+        self.btn_del_art.setStyleSheet("QPushButton { background-color: #5C2828; color: #F8BBD0; border: 1px solid #7F3939; border-radius: 4px; padding: 4px 8px; font-size: 11px; } QPushButton:hover { background-color: #7F3939; }")
+        self.btn_del_art.clicked.connect(lambda: self._delete_article_item(self.list_articles.currentItem()))
+        art_actions.addWidget(self.btn_rename_art, 1)
+        art_actions.addWidget(self.btn_del_art)
+        art_tab_lay.addLayout(art_actions)
+        self.sidebar_stack.addWidget(art_tab)
 
         sb_layout.addWidget(self.sidebar_stack, 1)
         self.splitter.addWidget(self.sidebar_widget)
@@ -917,6 +972,7 @@ class DocViewerSinglePageWidget(QWidget):
 
     def _toggle_sidebar(self, checked: bool):
         self.sidebar_widget.setVisible(checked)
+        self.qsettings.setValue("doc_viewer/sidebar_visible", bool(checked))
 
     def _set_sidebar_tab(self, index: int):
         self.sidebar_stack.setCurrentIndex(index)
@@ -931,11 +987,13 @@ class DocViewerSinglePageWidget(QWidget):
     def _update_bookmark_button_state(self):
         is_bookmarked = any(b.get('page') == self.current_page for b in self.bookmarks)
         if is_bookmarked:
-            self.btn_bookmark.setText(" ⭐ Marcada")
-            self.btn_bookmark.setStyleSheet("QPushButton { background-color: #F57F17; color: #FFFFFF; font-weight: bold; }")
+            self.btn_bookmark.setText("")
+            self.btn_bookmark.setToolTip("Página Marcada (Clic para editar o eliminar marcador)")
+            self.btn_bookmark.setStyleSheet("QPushButton { background-color: #F57F17; color: #FFFFFF; font-weight: bold; padding: 4px; } QPushButton:hover { background-color: #FB8C00; }")
         else:
-            self.btn_bookmark.setText(" Marcar")
-            self.btn_bookmark.setStyleSheet("QPushButton { background-color: #2E7D32; color: #FFFFFF; font-weight: bold; }")
+            self.btn_bookmark.setText("")
+            self.btn_bookmark.setToolTip("Añadir marcador en esta página")
+            self.btn_bookmark.setStyleSheet("QPushButton { background-color: #2E7D32; color: #FFFFFF; font-weight: bold; padding: 4px; } QPushButton:hover { background-color: #388E3C; }")
 
     def _toggle_bookmark(self):
         existing_idx = next((i for i, b in enumerate(self.bookmarks) if b.get('page') == self.current_page), -1)
@@ -995,6 +1053,60 @@ class DocViewerSinglePageWidget(QWidget):
                 self._scroll_to_page(self.current_page)
             else:
                 self._render_view()
+
+    def _find_bookmark_index(self, item: QListWidgetItem) -> int:
+        if not item:
+            return -1
+        p = item.data(Qt.ItemDataRole.UserRole)
+        if p is None:
+            return -1
+        row = self.list_bookmarks.row(item)
+        if 0 <= row < len(self.bookmarks) and self.bookmarks[row].get('page') == p:
+            return row
+        return next((i for i, b in enumerate(self.bookmarks) if b.get('page') == p), -1)
+
+    def _rename_bookmark_item(self, item: QListWidgetItem):
+        idx = self._find_bookmark_index(item)
+        if idx < 0:
+            return
+        bm = self.bookmarks[idx]
+        cur_title = bm.get('title', f"Página {bm.get('page', 1)}")
+        new_title, ok = QInputDialog.getText(
+            self, "Editar Nombre del Marcador",
+            f"Nuevo nombre para el marcador (Pág. {bm.get('page', 1)}):",
+            text=cur_title
+        )
+        if ok and new_title.strip():
+            bm['title'] = new_title.strip()
+            self._on_bookmarks_modified()
+
+    def _delete_bookmark_item(self, item: QListWidgetItem):
+        idx = self._find_bookmark_index(item)
+        if idx < 0:
+            return
+        bm = self.bookmarks[idx]
+        if QMessageBox.question(
+            self, "Eliminar Marcador",
+            f"¿Deseas eliminar el marcador '{bm.get('title', '')}' (Pág. {bm.get('page', 1)})?"
+        ) == QMessageBox.StandardButton.Yes:
+            self.bookmarks.pop(idx)
+            self._on_bookmarks_modified()
+
+    def _on_bookmark_context_menu(self, pos: QPoint):
+        item = self.list_bookmarks.itemAt(pos)
+        if self._find_bookmark_index(item) < 0:
+            return
+        menu = QMenu(self)
+        act_jump = menu.addAction("Ir a la Página")
+        act_rename = menu.addAction("Editar Nombre del Marcador")
+        act_del = menu.addAction("Eliminar Marcador")
+        action = menu.exec(self.list_bookmarks.mapToGlobal(pos))
+        if action == act_jump:
+            self._on_bookmark_clicked(item)
+        elif action == act_rename:
+            self._rename_bookmark_item(item)
+        elif action == act_del:
+            self._delete_bookmark_item(item)
 
     # =========================================================================
     # OCR, TRADUCCIÓN Y SELECCIÓN
@@ -1301,32 +1413,88 @@ class DocViewerSinglePageWidget(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, art)
             self.list_articles.addItem(item)
 
+    def _find_article_index(self, item: QListWidgetItem) -> int:
+        if not item:
+            return -1
+        art = item.data(Qt.ItemDataRole.UserRole)
+        if not art:
+            return -1
+        row = self.list_articles.row(item)
+        if 0 <= row < len(self.articles):
+            return row
+        return next((i for i, a in enumerate(self.articles) if a.get('title') == art.get('title') and a.get('from_page') == art.get('from_page')), -1)
+
+    def _rename_article_item(self, item: QListWidgetItem):
+        idx = self._find_article_index(item)
+        if idx < 0:
+            return
+        art = self.articles[idx]
+        cur_title = art.get('title', 'Artículo')
+        new_title, ok = QInputDialog.getText(
+            self, "Editar Nombre del Artículo",
+            "Nuevo nombre para el artículo:",
+            text=cur_title
+        )
+        if ok and new_title.strip():
+            art['title'] = new_title.strip()
+            self.item['articles'] = self.articles
+            self._refresh_articles_list()
+            self.articles_updated.emit(self.articles)
+
+    def _delete_article_item(self, item: QListWidgetItem):
+        idx = self._find_article_index(item)
+        if idx < 0:
+            return
+        art = self.articles[idx]
+        if QMessageBox.question(
+            self, "Eliminar Artículo",
+            f"¿Deseas eliminar el registro del artículo '{art.get('title')}'?"
+        ) == QMessageBox.StandardButton.Yes:
+            self.articles.pop(idx)
+            self.item['articles'] = self.articles
+            self._refresh_articles_list()
+            self.articles_updated.emit(self.articles)
+
+    def _on_article_context_menu(self, pos: QPoint):
+        item = self.list_articles.itemAt(pos)
+        if not item or not item.data(Qt.ItemDataRole.UserRole):
+            return
+        self._show_article_menu(item, self.list_articles.mapToGlobal(pos))
+
+    def _show_article_menu(self, item: QListWidgetItem, global_pos: QPoint):
+        art = item.data(Qt.ItemDataRole.UserRole)
+        if not art:
+            return
+        rel_p = art.get('relative_path', '')
+        full_p = os.path.join(self.agenda_path, rel_p) if self.agenda_path and rel_p else ""
+        menu = QMenu(self)
+        act_open = menu.addAction("Abrir Archivo PDF del Artículo") if os.path.exists(full_p) else None
+        act_jump = menu.addAction(f"Saltar a Página {art.get('from_page', 1)} en este documento")
+        act_rename = menu.addAction("Editar Nombre del Artículo")
+        act_del = menu.addAction("Eliminar Artículo")
+        action = menu.exec(global_pos)
+
+        if act_open and action == act_open:
+            open_local_file(full_p)
+        elif action == act_jump:
+            self.current_page = art.get('from_page', 1)
+            if self.view_mode == 'continuous':
+                self._scroll_to_page(self.current_page)
+            else:
+                self._render_view()
+        elif action == act_rename:
+            self._rename_article_item(item)
+        elif action == act_del:
+            self._delete_article_item(item)
+
     def _on_article_clicked(self, item: QListWidgetItem):
         art = item.data(Qt.ItemDataRole.UserRole)
-        if not art: return
+        if not art:
+            return
         rel_p = art.get('relative_path', '')
         full_p = os.path.join(self.agenda_path, rel_p) if self.agenda_path and rel_p else ""
         if os.path.exists(full_p):
-            menu = QMenu(self)
-            act_open = menu.addAction("📖 Abrir Archivo PDF del Artículo")
-            act_jump = menu.addAction(f"⏩ Saltar a Página {art.get('from_page', 1)} en este documento")
-            act_del = menu.addAction("🗑 Eliminar Artículo")
-            action = menu.exec(QCursor.pos())
-
-            if action == act_open:
-                open_local_file(full_p)
-            elif action == act_jump:
-                self.current_page = art.get('from_page', 1)
-                if self.view_mode == 'continuous':
-                    self._scroll_to_page(self.current_page)
-                else:
-                    self._render_view()
-            elif action == act_del:
-                if QMessageBox.question(self, "Eliminar Artículo", f"¿Deseas eliminar el registro del artículo '{art.get('title')}'?") == QMessageBox.StandardButton.Yes:
-                    self.articles.remove(art)
-                    self.item['articles'] = self.articles
-                    self._refresh_articles_list()
-                    self.articles_updated.emit(self.articles)
+            self._show_article_menu(item, QCursor.pos())
         else:
             self.current_page = art.get('from_page', 1)
             if self.view_mode == 'continuous':

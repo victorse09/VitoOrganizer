@@ -21,9 +21,9 @@ El Visor Integrado permite visualizar libros, manuales, datasheets y revistas en
 
 ## 2. Traductor Técnico Especializado en Electrónica
 Permite traducir selecciones de texto, texto OCR o páginas completas al español:
-* **🤖 IA Local (LM Studio / Ollama):** Modelos locales especializados en preservación de acrónimos técnicos (MOSFET, PCB, PWM, SPI, I2C, UART), unidades de medida y fórmulas matemáticas.
-* **🌐 Servicio Online:** Traducción rápida sin configuraciones adicionales.
-* **💾 Motor Local Offline:** Diccionario y reglas de ingeniería 100% desconectado.
+* **IA Local (LM Studio / Ollama):** Modelos locales especializados en preservación de acrónimos técnicos (MOSFET, PCB, PWM, SPI, I2C, UART), unidades de medida y fórmulas matemáticas.
+* **Servicio Online:** Traducción rápida sin configuraciones adicionales.
+* **Motor Local Offline:** Diccionario y reglas de ingeniería 100% desconectado.
 
 ---
 
