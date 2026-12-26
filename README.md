@@ -130,9 +130,16 @@ pip install pymupdf fpdf2 requests pillow markdown
    ```
 
 2. Ejecuta la aplicación:
-   ```bash
-   python3 main.py
-   ```
+   * **Opción recomendada (con entorno virtual automático `./run.sh`):**
+     ```bash
+     chmod +x run.sh
+     ./run.sh
+     ```
+     Este script crea automáticamente el entorno virtual `.venv` (si no existe), lo activa, verifica/instala las dependencias de `requirements.txt`, inicia la aplicación y **desactiva el entorno virtual automáticamente al cerrar Vito Organizer**.
+   * **Opción directa (usando Python del sistema):**
+     ```bash
+     python3 main.py
+     ```
 
 ---
 
@@ -191,6 +198,7 @@ VitoOrganizer/
 ├── tools/              # Suite de editores (Word, Código, Flujo, STL, PCB, Pruebas), calculadora e IA
 ├── packaging/          # Scripts de instalador/actualizador Windows (Inno Setup + .sh)
 ├── main.py             # Punto de entrada de la aplicación
+├── run.sh              # Script de inicio con entorno virtual (.venv) automático
 └── build_packages.sh   # Script generador de paquetes (.deb / .flatpak)
 ```
 
