@@ -12,6 +12,9 @@ import urllib.parse
 from datetime import datetime
 import http.server
 from core.version import APP_VERSION
+from core.cloud_sync import (
+    CLOUD_PROVIDERS, CloudSyncWorkerThread, create_cloud_client, has_rclone
+)
 
 from PyQt6.QtCore import QThread, pyqtSignal, Qt, QTimer, QSettings
 from PyQt6.QtGui import QFont, QColor
@@ -19,7 +22,7 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QTextEdit,
     QProgressBar, QMessageBox, QHeaderView, QFrame, QTabWidget, QFormLayout,
-    QWidget
+    QWidget, QComboBox, QCheckBox, QFileDialog, QSpinBox
 )
 
 
@@ -457,10 +460,11 @@ class ConnectivityDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Conectividad de Red y Sincronización")
-        self.resize(600, 520)
+        self.resize(640, 590)
         self.qsettings = QSettings("Vitokin", "VitoOrganizerConnectivity")
         
         self.sync_thread = None
+        self.cloud_sync_thread = None
         self._setup_ui()
         self._load_saved_settings()
         self._update_server_ui_state()
@@ -504,6 +508,12 @@ class ConnectivityDialog(QDialog):
         self.btn_sync_both.setEnabled(False)
         self.lbl_sync_status.setText("Sincronización no disponible: Por favor abra o cree una agenda primero.")
         self.lbl_sync_status.setStyleSheet("color: #f38ba8; font-style: italic; font-weight: bold;")
+
+        # En pestaña Nube: deshabilitar Subir/Bidireccional si no hay agenda abierta,
+        # pero permitir Descargar Todo (Otro Equipo)
+        self.btn_cloud_upload.setEnabled(False)
+        self.btn_cloud_sync.setEnabled(False)
+        self.lbl_cloud_status.setText("Sin agenda abierta: puede usar 'Descargar Todo (Otro Equipo)' para traer su agenda desde la nube.")
 
     def _setup_ui(self):
         self.setStyleSheet("""
@@ -668,6 +678,120 @@ class ConnectivityDialog(QDialog):
 
         self.tabs.addTab(self.tab_client, "Modo Cliente")
 
+        # --- TAB 3: SINCRONIZACIÓN EN LA NUBE ---
+        self.tab_cloud = QWidget()
+        cloud_layout = QVBoxLayout(self.tab_cloud)
+        cloud_layout.setSpacing(10)
+        cloud_layout.setContentsMargins(14, 14, 14, 14)
+
+        form_cloud = QFormLayout()
+        self.cloud_provider = QComboBox()
+        self.cloud_provider.addItems(CLOUD_PROVIDERS)
+        self.cloud_provider.setStyleSheet("QComboBox { background-color: #1e1e2e; border: 1px solid #2d314e; border-radius: 4px; color: #edf2f4; padding: 5px; }")
+        self.cloud_provider.currentTextChanged.connect(self._on_cloud_provider_changed)
+        form_cloud.addRow("Proveedor Nube:", self.cloud_provider)
+
+        self.cloud_conn_mode = QComboBox()
+        self.cloud_conn_mode.setStyleSheet("QComboBox { background-color: #1e1e2e; border: 1px solid #2d314e; border-radius: 4px; color: #edf2f4; padding: 5px; }")
+        self.cloud_conn_mode.currentIndexChanged.connect(self._update_cloud_fields_visibility)
+        form_cloud.addRow("Método Conexión:", self.cloud_conn_mode)
+
+        self.lbl_cloud_url = QLabel("URL Servidor:")
+        self.cloud_url = QLineEdit()
+        self.cloud_url.setPlaceholderText("Ej: https://nube.midominio.com/owncloud")
+        form_cloud.addRow(self.lbl_cloud_url, self.cloud_url)
+
+        self.lbl_cloud_user = QLabel("Usuario:")
+        self.cloud_user = QLineEdit()
+        self.cloud_user.setPlaceholderText("Usuario de ownCloud / Box")
+        form_cloud.addRow(self.lbl_cloud_user, self.cloud_user)
+
+        self.lbl_cloud_pass = QLabel("Contraseña:")
+        self.cloud_pass = QLineEdit()
+        self.cloud_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self.cloud_pass.setPlaceholderText("Contraseña o App Password")
+        form_cloud.addRow(self.lbl_cloud_pass, self.cloud_pass)
+
+        self.lbl_cloud_token = QLabel("Token API:")
+        self.cloud_token = QLineEdit()
+        self.cloud_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.cloud_token.setPlaceholderText("Token de acceso de la API")
+        form_cloud.addRow(self.lbl_cloud_token, self.cloud_token)
+
+        self.lbl_cloud_local_dir = QLabel("Carpeta Cliente Nube:")
+        local_dir_row = QHBoxLayout()
+        self.cloud_local_dir = QLineEdit()
+        self.cloud_local_dir.setPlaceholderText("Ej: ~/Google Drive, ~/OneDrive, ~/MEGA...")
+        self.btn_browse_cloud_dir = QPushButton("Examinar...")
+        self.btn_browse_cloud_dir.clicked.connect(self._browse_cloud_local_dir)
+        local_dir_row.addWidget(self.cloud_local_dir, 1)
+        local_dir_row.addWidget(self.btn_browse_cloud_dir)
+        self.cloud_local_dir_widget = QWidget()
+        self.cloud_local_dir_widget.setLayout(local_dir_row)
+        local_dir_row.setContentsMargins(0, 0, 0, 0)
+        form_cloud.addRow(self.lbl_cloud_local_dir, self.cloud_local_dir_widget)
+
+        self.lbl_cloud_rclone = QLabel("Remoto rclone:")
+        self.cloud_rclone = QLineEdit()
+        self.cloud_rclone.setPlaceholderText("Ej: gdrive:VitoOrganizer, mega:VitoOrganizer")
+        form_cloud.addRow(self.lbl_cloud_rclone, self.cloud_rclone)
+
+        self.lbl_cloud_folder = QLabel("Carpeta en la Nube:")
+        self.cloud_folder = QLineEdit()
+        self.cloud_folder.setText("VitoOrganizer")
+        self.cloud_folder.setPlaceholderText("Se crea automáticamente si no existe")
+        form_cloud.addRow(self.lbl_cloud_folder, self.cloud_folder)
+
+        cloud_layout.addLayout(form_cloud)
+
+        self.btn_cloud_test = QPushButton("Probar Conexión / Crear Carpeta en Nube")
+        self.btn_cloud_test.clicked.connect(self._test_cloud_connection)
+        cloud_layout.addWidget(self.btn_cloud_test)
+
+        cloud_btns = QHBoxLayout()
+        self.btn_cloud_upload = QPushButton("Subir Todo (Inicial)")
+        self.btn_cloud_upload.clicked.connect(lambda: self._start_cloud_sync("upload_all"))
+        self.btn_cloud_download = QPushButton("Descargar Todo (Otro Equipo)")
+        self.btn_cloud_download.clicked.connect(lambda: self._start_cloud_sync("download_all"))
+        self.btn_cloud_sync = QPushButton("Sincronizar Modificados")
+        self.btn_cloud_sync.setObjectName("primaryButton")
+        self.btn_cloud_sync.clicked.connect(lambda: self._start_cloud_sync("bidirectional"))
+        cloud_btns.addWidget(self.btn_cloud_upload)
+        cloud_btns.addWidget(self.btn_cloud_download)
+        cloud_btns.addWidget(self.btn_cloud_sync)
+        cloud_layout.addLayout(cloud_btns)
+
+        auto_row = QHBoxLayout()
+        self.chk_cloud_auto = QCheckBox("Sincronización automática cada")
+        self.chk_cloud_auto.setStyleSheet("QCheckBox { color: #cdd6f4; font-weight: bold; }")
+        self.spin_cloud_interval = QSpinBox()
+        self.spin_cloud_interval.setRange(1, 120)
+        self.spin_cloud_interval.setValue(15)
+        self.spin_cloud_interval.setSuffix(" min")
+        self.spin_cloud_interval.setStyleSheet("QSpinBox { background-color: #1e1e2e; color: #edf2f4; border: 1px solid #2d314e; border-radius: 4px; padding: 3px 6px; }")
+        self.chk_cloud_auto.toggled.connect(self._apply_cloud_auto_timer)
+        self.spin_cloud_interval.valueChanged.connect(lambda _: self._apply_cloud_auto_timer())
+        auto_row.addWidget(self.chk_cloud_auto)
+        auto_row.addWidget(self.spin_cloud_interval)
+        auto_row.addStretch()
+        cloud_layout.addLayout(auto_row)
+
+        self.cloud_progress = QProgressBar()
+        self.cloud_progress.setValue(0)
+        self.cloud_progress.setFixedHeight(18)
+        self.cloud_progress.setStyleSheet("QProgressBar { background-color: #111322; border: 1px solid #2d314e; border-radius: 4px; text-align: center; color: white; } QProgressBar::chunk { background-color: #ff5722; }")
+        cloud_layout.addWidget(self.cloud_progress)
+
+        self.lbl_cloud_status = QLabel("Listo para configurar sincronización en la nube.")
+        self.lbl_cloud_status.setWordWrap(True)
+        self.lbl_cloud_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_cloud_status.setStyleSheet("color: #a6adc8; font-style: italic;")
+        cloud_layout.addWidget(self.lbl_cloud_status)
+        cloud_layout.addStretch()
+
+        self.tabs.addTab(self.tab_cloud, "Nube / Cloud")
+        self._on_cloud_provider_changed(self.cloud_provider.currentText())
+
         layout.addWidget(self.tabs)
 
         # Botón Cerrar
@@ -687,6 +811,35 @@ class ConnectivityDialog(QDialog):
         self.cli_pass.setText(self.qsettings.value("cli_pass", ""))
         self.cli_name.setText(self.qsettings.value("cli_name", socket.gethostname()))
 
+        # Cargar configuración de Nube / Cloud
+        prov = self.qsettings.value("cloud_provider", CLOUD_PROVIDERS[0])
+        idx_p = self.cloud_provider.findText(prov)
+        if idx_p >= 0:
+            self.cloud_provider.setCurrentIndex(idx_p)
+        self._on_cloud_provider_changed(self.cloud_provider.currentText())
+
+        cmode = self.qsettings.value("cloud_conn_mode", "")
+        if cmode:
+            idx_m = self.cloud_conn_mode.findData(cmode)
+            if idx_m >= 0:
+                self.cloud_conn_mode.setCurrentIndex(idx_m)
+
+        self.cloud_url.setText(self.qsettings.value("cloud_url", ""))
+        self.cloud_user.setText(self.qsettings.value("cloud_user", ""))
+        self.cloud_pass.setText(self.qsettings.value("cloud_pass", ""))
+        self.cloud_token.setText(self.qsettings.value("cloud_token", ""))
+        self.cloud_local_dir.setText(self.qsettings.value("cloud_local_dir", ""))
+        self.cloud_rclone.setText(self.qsettings.value("cloud_rclone", ""))
+        self.cloud_folder.setText(self.qsettings.value("cloud_folder", "VitoOrganizer"))
+
+        self.chk_cloud_auto.blockSignals(True)
+        self.spin_cloud_interval.blockSignals(True)
+        self.chk_cloud_auto.setChecked(self.qsettings.value("cloud_auto_enabled", False, type=bool))
+        self.spin_cloud_interval.setValue(int(self.qsettings.value("cloud_auto_interval", 15)))
+        self.chk_cloud_auto.blockSignals(False)
+        self.spin_cloud_interval.blockSignals(False)
+        self._update_cloud_fields_visibility()
+
         # Cargar tamaño de agenda local en el cliente
         main_win = self.parent()
         agenda_path = getattr(main_win, 'agenda_path', None)
@@ -704,6 +857,19 @@ class ConnectivityDialog(QDialog):
         self.qsettings.setValue("cli_port", self.cli_port.text().strip())
         self.qsettings.setValue("cli_pass", self.cli_pass.text())
         self.qsettings.setValue("cli_name", self.cli_name.text().strip())
+
+        # Guardar configuración Nube / Cloud
+        self.qsettings.setValue("cloud_provider", self.cloud_provider.currentText())
+        self.qsettings.setValue("cloud_conn_mode", self.cloud_conn_mode.currentData() or "webdav")
+        self.qsettings.setValue("cloud_url", self.cloud_url.text().strip())
+        self.qsettings.setValue("cloud_user", self.cloud_user.text().strip())
+        self.qsettings.setValue("cloud_pass", self.cloud_pass.text())
+        self.qsettings.setValue("cloud_token", self.cloud_token.text().strip())
+        self.qsettings.setValue("cloud_local_dir", self.cloud_local_dir.text().strip())
+        self.qsettings.setValue("cloud_rclone", self.cloud_rclone.text().strip())
+        self.qsettings.setValue("cloud_folder", self.cloud_folder.text().strip() or "VitoOrganizer")
+        self.qsettings.setValue("cloud_auto_enabled", self.chk_cloud_auto.isChecked())
+        self.qsettings.setValue("cloud_auto_interval", self.spin_cloud_interval.value())
 
     def _update_server_ui_state(self):
         """Ajusta el estado visual de los controles según si el servidor está encendido."""
@@ -1001,6 +1167,175 @@ class ConnectivityDialog(QDialog):
             QMessageBox.critical(self, "Error en Sincronización", message)
             self.lbl_sync_status.setText("Error en la sincronización.")
 
+    # =========================================================================
+    # MÉTODOS DE SINCRONIZACIÓN EN LA NUBE (OWNCLOUD / DRIVE / ONEDRIVE / ETC.)
+    # =========================================================================
+
+    def _on_cloud_provider_changed(self, provider: str):
+        self.cloud_conn_mode.blockSignals(True)
+        self.cloud_conn_mode.clear()
+        if provider.startswith("ownCloud"):
+            self.cloud_conn_mode.addItem("WebDAV (URL + Usuario + Contraseña)", "webdav")
+            self.cloud_conn_mode.addItem("Carpeta Sincronizada Local", "local_folder")
+        elif provider.startswith("Samba"):
+            self.cloud_conn_mode.addItem("Recurso Samba (//servidor/recurso + Usuario/Clave)", "smb_unc")
+            self.cloud_conn_mode.addItem("Carpeta Samba Montada (/mnt/samba)", "local_folder")
+        elif provider.startswith("NFS"):
+            self.cloud_conn_mode.addItem("Punto de Montaje NFS (/mnt/nfs o servidor:/ruta)", "local_folder")
+        elif provider == "Box":
+            self.cloud_conn_mode.addItem("WebDAV (dav.box.com)", "webdav")
+            self.cloud_conn_mode.addItem("Carpeta Sincronizada Local", "local_folder")
+            self.cloud_conn_mode.addItem("rclone (Remoto configurado)", "rclone")
+        elif provider == "Dropbox":
+            self.cloud_conn_mode.addItem("API Token Dropbox", "token")
+            self.cloud_conn_mode.addItem("Carpeta Sincronizada Local", "local_folder")
+            self.cloud_conn_mode.addItem("rclone (Remoto configurado)", "rclone")
+        else:
+            # Google Drive, OneDrive, MEGA, iCloud
+            self.cloud_conn_mode.addItem("Carpeta Sincronizada del Cliente", "local_folder")
+            self.cloud_conn_mode.addItem("rclone (Remoto configurado)", "rclone")
+        self.cloud_conn_mode.blockSignals(False)
+        self._update_cloud_fields_visibility()
+
+    def _update_cloud_fields_visibility(self):
+        mode = self.cloud_conn_mode.currentData() or "webdav"
+        is_dav = (mode in ("webdav", "smb_unc"))
+        is_tok = (mode == "token")
+        is_loc = (mode == "local_folder")
+        is_rc = (mode == "rclone")
+
+        if mode == "smb_unc":
+            self.lbl_cloud_url.setText("Recurso SMB:")
+            self.cloud_url.setPlaceholderText("Ej: //192.168.1.50/compartido o smb://nas/vito")
+        else:
+            self.lbl_cloud_url.setText("URL Servidor:")
+            self.cloud_url.setPlaceholderText("Ej: https://nube.midominio.com/owncloud")
+
+        for w in (self.lbl_cloud_url, self.cloud_url, self.lbl_cloud_user, self.cloud_user, self.lbl_cloud_pass, self.cloud_pass):
+            w.setVisible(is_dav)
+        for w in (self.lbl_cloud_token, self.cloud_token):
+            w.setVisible(is_tok)
+        for w in (self.lbl_cloud_local_dir, self.cloud_local_dir_widget):
+            w.setVisible(is_loc)
+        for w in (self.lbl_cloud_rclone, self.cloud_rclone):
+            w.setVisible(is_rc)
+        for w in (self.lbl_cloud_folder, self.cloud_folder):
+            w.setVisible(not is_rc)
+
+        if self.cloud_provider.currentText() == "Box" and mode == "webdav" and not self.cloud_url.text().strip():
+            self.cloud_url.setText("https://dav.box.com/dav")
+
+    def _browse_cloud_local_dir(self):
+        folder = QFileDialog.getExistingDirectory(self, "Seleccionar Carpeta del Cliente Nube")
+        if folder:
+            self.cloud_local_dir.setText(folder)
+
+    def _get_cloud_config(self) -> dict:
+        return {
+            "provider": self.cloud_provider.currentText(),
+            "conn_mode": self.cloud_conn_mode.currentData() or "webdav",
+            "server_url": self.cloud_url.text().strip(),
+            "username": self.cloud_user.text().strip(),
+            "password": self.cloud_pass.text(),
+            "token": self.cloud_token.text().strip(),
+            "local_cloud_dir": self.cloud_local_dir.text().strip(),
+            "rclone_remote": self.cloud_rclone.text().strip(),
+            "remote_folder": self.cloud_folder.text().strip() or "VitoOrganizer",
+        }
+
+    def _test_cloud_connection(self):
+        cfg = self._get_cloud_config()
+        self._save_current_settings()
+        try:
+            if cfg["conn_mode"] == "rclone":
+                if not has_rclone():
+                    raise RuntimeError("No se encontró el binario 'rclone' en el sistema.")
+                if not cfg["rclone_remote"]:
+                    raise ValueError("Especifica el remoto de rclone (ej. gdrive:VitoOrganizer).")
+                msg = f"rclone disponible para remoto '{cfg['rclone_remote']}'."
+            else:
+                client = create_cloud_client(cfg)
+                if client is None:
+                    raise ValueError("Completa los datos de conexión del proveedor seleccionado.")
+                msg = client.test_connection(create_if_missing=True)
+            self.lbl_cloud_status.setText(msg)
+            QMessageBox.information(self, "Conexión Exitosa", msg)
+        except Exception as e:
+            self.lbl_cloud_status.setText(f"Error: {e}")
+            QMessageBox.critical(self, "Error de Conexión en la Nube", str(e))
+
+    def _start_cloud_sync(self, mode: str):
+        cfg = self._get_cloud_config()
+        self._save_current_settings()
+        main_win = self.parent()
+        agenda_path = getattr(main_win, "agenda_path", None)
+
+        if mode == "download_all" and (not agenda_path or not os.path.exists(agenda_path)):
+            dest = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta donde descargar la Agenda desde la Nube")
+            if not dest:
+                return
+            agenda_path = dest
+            self._pending_open_agenda_path = dest
+        else:
+            self._pending_open_agenda_path = None
+            if not agenda_path or not os.path.exists(agenda_path):
+                QMessageBox.warning(self, "Agenda requerida", "Debe tener una agenda abierta para subir o sincronizar.")
+                return
+
+        self.btn_cloud_upload.setEnabled(False)
+        self.btn_cloud_download.setEnabled(False)
+        self.btn_cloud_sync.setEnabled(False)
+        self.cloud_progress.setValue(0)
+
+        self.cloud_sync_thread = CloudSyncWorkerThread(mode, cfg, agenda_path)
+        self.cloud_sync_thread.progress.connect(self._on_cloud_sync_progress)
+        self.cloud_sync_thread.finished_sync.connect(self._on_cloud_sync_finished)
+        self.cloud_sync_thread.start()
+
+    def _on_cloud_sync_progress(self, val: int, msg: str):
+        self.cloud_progress.setValue(val)
+        self.lbl_cloud_status.setText(msg)
+
+    def _on_cloud_sync_finished(self, success: bool, message: str):
+        self.btn_cloud_download.setEnabled(True)
+        if self.has_open_agenda or getattr(self, "_pending_open_agenda_path", None):
+            self.btn_cloud_upload.setEnabled(True)
+            self.btn_cloud_sync.setEnabled(True)
+
+        if success:
+            self.lbl_cloud_status.setText("Sincronización en la nube completada.")
+            QMessageBox.information(self, "Nube Sincronizada", message)
+            main_win = self.parent()
+            open_new = getattr(self, "_pending_open_agenda_path", None)
+            self._pending_open_agenda_path = None
+            if open_new and main_win and hasattr(main_win, "open_agenda"):
+                main_win.open_agenda(open_new)
+                self.has_open_agenda = True
+            elif main_win and hasattr(main_win, "_reload_agenda"):
+                main_win._reload_agenda()
+        else:
+            self._pending_open_agenda_path = None
+            self.lbl_cloud_status.setText("Error en sincronización en la nube.")
+            QMessageBox.critical(self, "Error en la Nube", message)
+
+    def _apply_cloud_auto_timer(self):
+        self._save_current_settings()
+        main_win = self.parent()
+        if not main_win:
+            return
+        timer = getattr(main_win, "cloud_auto_timer", None)
+        if timer is None:
+            timer = QTimer(main_win)
+            main_win.cloud_auto_timer = timer
+            timer.timeout.connect(lambda: _run_background_cloud_auto_sync(main_win))
+        if self.chk_cloud_auto.isChecked():
+            interval_ms = max(1, self.spin_cloud_interval.value()) * 60 * 1000
+            timer.start(interval_ms)
+            self.lbl_cloud_status.setText(f"Sincronización automática activada cada {self.spin_cloud_interval.value()} min.")
+        else:
+            timer.stop()
+            self.lbl_cloud_status.setText("Sincronización automática desactivada.")
+
     def closeEvent(self, event):
         # Desconectar señales de actualización para evitar referencias colgantes
         main_win = self.parent()
@@ -1013,3 +1348,48 @@ class ConnectivityDialog(QDialog):
                 pass
         self.refresh_timer.stop()
         super().closeEvent(event)
+
+
+def _run_background_cloud_auto_sync(main_win):
+    """Ejecuta una sincronización bidireccional silenciosa con la nube si hay agenda abierta."""
+    agenda_path = getattr(main_win, "agenda_path", None)
+    if not agenda_path or not os.path.exists(agenda_path):
+        return
+    running = getattr(main_win, "_bg_cloud_sync_thread", None)
+    if running and running.isRunning():
+        return
+    qs = QSettings("Vitokin", "VitoOrganizerConnectivity")
+    cfg = {
+        "provider": qs.value("cloud_provider", CLOUD_PROVIDERS[0]),
+        "conn_mode": qs.value("cloud_conn_mode", "webdav"),
+        "server_url": qs.value("cloud_url", ""),
+        "username": qs.value("cloud_user", ""),
+        "password": qs.value("cloud_pass", ""),
+        "token": qs.value("cloud_token", ""),
+        "local_cloud_dir": qs.value("cloud_local_dir", ""),
+        "rclone_remote": qs.value("cloud_rclone", ""),
+        "remote_folder": qs.value("cloud_folder", "VitoOrganizer"),
+    }
+    th = CloudSyncWorkerThread("bidirectional", cfg, agenda_path)
+    main_win._bg_cloud_sync_thread = th
+
+    def _done(ok: bool, _msg: str):
+        if ok and hasattr(main_win, "_reload_agenda"):
+            main_win._reload_agenda()
+
+    th.finished_sync.connect(_done)
+    th.start()
+
+
+def init_cloud_auto_sync(main_win):
+    """Inicializa el temporizador de sincronización automática en la nube al arrancar la app."""
+    qs = QSettings("Vitokin", "VitoOrganizerConnectivity")
+    if not qs.value("cloud_auto_enabled", False, type=bool):
+        return
+    interval_min = max(1, int(qs.value("cloud_auto_interval", 15)))
+    timer = getattr(main_win, "cloud_auto_timer", None)
+    if timer is None:
+        timer = QTimer(main_win)
+        main_win.cloud_auto_timer = timer
+        timer.timeout.connect(lambda: _run_background_cloud_auto_sync(main_win))
+    timer.start(interval_min * 60 * 1000)

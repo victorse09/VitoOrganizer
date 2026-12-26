@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
     QFormLayout, QMessageBox, QDateEdit, QTabWidget, QWidget, 
     QListWidget, QInputDialog, QListWidgetItem, QRadioButton, QButtonGroup, QGroupBox,
-    QFileDialog, QScrollArea, QFrame
+    QFileDialog, QScrollArea, QFrame, QTableWidget, QTableWidgetItem, QHeaderView
 )
 import os
 import shutil
@@ -40,6 +40,239 @@ def ask_spanish_confirmation(parent, title: str, text: str) -> bool:
     msg.setDefaultButton(btn_no)
     msg.exec()
     return msg.clickedButton() == btn_yes
+
+
+def get_extra_storages_stock(item: dict) -> int:
+    """Retorna la suma del stock de todos los almacenamientos adicionales de un componente."""
+    if not isinstance(item, dict):
+        return 0
+    total = 0
+    for s in item.get('extra_storages', []):
+        if isinstance(s, dict):
+            try:
+                total += max(0, int(s.get('quantity', 0)))
+            except (TypeError, ValueError):
+                pass
+    return total
+
+
+def get_total_component_stock(item: dict) -> int:
+    """Retorna la existencia total (stock principal + almacenamientos adicionales)."""
+    if not isinstance(item, dict):
+        return 0
+    try:
+        base = int(item.get('stock_quantity', 0))
+    except (TypeError, ValueError):
+        base = 0
+    return base + get_extra_storages_stock(item)
+
+
+class ExtraStorageDialog(QDialog):
+    """Diálogo integrado para agregar o editar un almacenamiento (principal o adicional) sin editar stock."""
+
+    def __init__(self, storage_data: dict = None, conditions: list = None, is_primary: bool = False, parent=None):
+        super().__init__(parent)
+        self.storage_data = dict(storage_data) if storage_data else {}
+        self.conditions = conditions or []
+        self.is_primary = is_primary
+        if is_primary:
+            self.setWindowTitle("Editar Almacenamiento")
+        else:
+            self.setWindowTitle("Editar Almacenamiento" if storage_data else "Agregar Almacenamiento")
+        self.setMinimumWidth(400)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+
+        form = QFormLayout()
+        self.label_combo = QComboBox()
+        self.label_combo.setEditable(True)
+        fallback_conditions = [
+            "Nuevo (Sin uso)",
+            "Reciclado / Desoldado",
+            "Usado (Buen estado)",
+            "Fake"
+        ]
+        items_list = list(dict.fromkeys(self.conditions)) if self.conditions else fallback_conditions
+        default_lbl = self.storage_data.get('label', items_list[0] if items_list else 'Nuevo (Sin uso)')
+        if default_lbl and default_lbl not in items_list:
+            items_list = items_list + [default_lbl]
+        self.label_combo.addItems(items_list)
+        self.label_combo.setCurrentText(default_lbl)
+        form.addRow("Condición / Estado:", self.label_combo)
+
+        self.location_input = QLineEdit()
+        self.location_input.setPlaceholderText("Ej: Cajón 3A, Caja Reciclados #1...")
+        self.location_input.setText(self.storage_data.get('location', ''))
+        form.addRow("Ubicación:", self.location_input)
+
+        self.qty_spin = QSpinBox()
+        self.qty_spin.setRange(0, 999999)
+        self.qty_spin.setValue(int(self.storage_data.get('quantity', 0)))
+        self.qty_spin.setEnabled(False)
+        self.qty_spin.setToolTip("El stock no es editable aquí; se gestiona exclusivamente desde el módulo Bodega.")
+        form.addRow("Stock Actual:", self.qty_spin)
+
+        self.tested_combo = QComboBox()
+        self.tested_combo.addItems(["Sí", "No"])
+        is_tested = bool(self.storage_data.get('tested', True))
+        self.tested_combo.setCurrentIndex(0 if is_tested else 1)
+        form.addRow("Testeado:", self.tested_combo)
+
+        layout.addLayout(form)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Aceptar")
+        btn_ok.setStyleSheet("background-color: #2e7d32; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px;")
+        btn_ok.clicked.connect(self._on_accept)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_ok)
+        layout.addLayout(btn_row)
+
+    def _on_accept(self):
+        lbl = self.label_combo.currentText().strip() or ("Nuevo (Sin uso)" if self.is_primary else "Adicional")
+        loc = self.location_input.text().strip()
+        if not loc and not self.is_primary:
+            QMessageBox.warning(self, "Validación", "Ingresa la ubicación física de este almacenamiento.")
+            return
+        self.storage_data = {
+            'label': lbl,
+            'location': loc,
+            'quantity': self.qty_spin.value(),
+            'tested': (self.tested_combo.currentIndex() == 0)
+        }
+        self.accept()
+
+
+class StoragesManagerDialog(QDialog):
+    """Diálogo dedicado para editar almacenamientos de un componente desde Bodega."""
+
+    def __init__(self, component_item: dict, conditions: list = None, parent=None):
+        super().__init__(parent)
+        self.component_item = component_item
+        self.conditions = conditions or []
+        self.primary_storage = {
+            'label': component_item.get('condition', 'Nuevo (Sin uso)'),
+            'location': component_item.get('storage_location', ''),
+            'quantity': int(component_item.get('stock_quantity', 0)),
+            'tested': bool(component_item.get('tested', True)),
+        }
+        self.extra_storages = [
+            {
+                'label': s.get('label', 'Adicional'),
+                'location': s.get('location', ''),
+                'quantity': max(0, int(s.get('quantity', 0))),
+                'tested': bool(s.get('tested', True)),
+            }
+            for s in component_item.get('extra_storages', []) if isinstance(s, dict)
+        ]
+        self.setWindowTitle(f"Almacenamientos — {component_item.get('name', 'Componente')}")
+        self.setMinimumWidth(520)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Condición / Tipo", "Ubicación", "Stock", "Testeado"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.itemDoubleClicked.connect(lambda _: self._edit_row())
+        layout.addWidget(self.table)
+
+        row_btns = QHBoxLayout()
+        self.lbl_summary = QLabel()
+        self.lbl_summary.setStyleSheet("font-size: 11px; font-weight: bold; color: #94a3b8;")
+        row_btns.addWidget(self.lbl_summary, 1)
+
+        btn_add = QPushButton("+ Agregar")
+        btn_add.setStyleSheet("background-color: #1976D2; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        btn_add.clicked.connect(self._add_row)
+        btn_edit = QPushButton("Editar")
+        btn_edit.clicked.connect(self._edit_row)
+        btn_del = QPushButton("Eliminar")
+        btn_del.setStyleSheet("background-color: #c62828; color: white; padding: 5px 10px; border-radius: 4px;")
+        btn_del.clicked.connect(self._del_row)
+        row_btns.addWidget(btn_add)
+        row_btns.addWidget(btn_edit)
+        row_btns.addWidget(btn_del)
+        layout.addLayout(row_btns)
+
+        bottom = QHBoxLayout()
+        bottom.addStretch()
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.clicked.connect(self.reject)
+        btn_save = QPushButton("Guardar Almacenamientos")
+        btn_save.setStyleSheet("background-color: #2e7d32; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px;")
+        btn_save.clicked.connect(self._save)
+        bottom.addWidget(btn_cancel)
+        bottom.addWidget(btn_save)
+        layout.addLayout(bottom)
+
+        self._refresh_table()
+
+    def _refresh_table(self):
+        self.table.setRowCount(0)
+        all_rows = [(True, self.primary_storage)] + [(False, s) for s in self.extra_storages]
+        total = 0
+        for r, (is_p, st) in enumerate(all_rows):
+            self.table.insertRow(r)
+            self.table.setItem(r, 0, QTableWidgetItem(st.get('label', '')))
+            self.table.setItem(r, 1, QTableWidgetItem(st.get('location', '') or "Sin definir"))
+            qty = max(0, int(st.get('quantity', 0)))
+            total += qty
+            qi = QTableWidgetItem(str(qty))
+            qi.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(r, 2, qi)
+            ti = QTableWidgetItem("Sí" if st.get('tested', True) else "No")
+            ti.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(r, 3, ti)
+        self.lbl_summary.setText(f"Stock Total Actual: {total} unidades")
+
+    def _add_row(self):
+        dlg = ExtraStorageDialog(conditions=self.conditions, is_primary=False, parent=self)
+        if dlg.exec() and dlg.storage_data:
+            self.extra_storages.append(dlg.storage_data)
+            self._refresh_table()
+
+    def _edit_row(self):
+        r = self.table.currentRow()
+        if r == 0:
+            dlg = ExtraStorageDialog(self.primary_storage, conditions=self.conditions, is_primary=True, parent=self)
+            if dlg.exec() and dlg.storage_data:
+                self.primary_storage = dlg.storage_data
+                self._refresh_table()
+        elif 1 <= r <= len(self.extra_storages):
+            dlg = ExtraStorageDialog(self.extra_storages[r - 1], conditions=self.conditions, is_primary=False, parent=self)
+            if dlg.exec() and dlg.storage_data:
+                self.extra_storages[r - 1] = dlg.storage_data
+                self._refresh_table()
+
+    def _del_row(self):
+        r = self.table.currentRow()
+        if r == 0:
+            QMessageBox.information(self, "Aviso", "El almacenamiento principal no se puede eliminar.")
+            return
+        if 1 <= r <= len(self.extra_storages):
+            self.extra_storages.pop(r - 1)
+            self._refresh_table()
+
+    def _save(self):
+        self.component_item['condition'] = self.primary_storage['label']
+        self.component_item['storage_location'] = self.primary_storage['location']
+        self.component_item['tested'] = self.primary_storage['tested']
+        self.component_item['extra_storages'] = self.extra_storages
+        self.accept()
 
 
 class ComponentDialog(QDialog):
@@ -83,21 +316,6 @@ class ComponentDialog(QDialog):
             self.category_combo.setCurrentText('')
         form.addRow("Categoría / Encapsulado:", self.category_combo)
 
-        self.location_input = QLineEdit()
-        self.location_input.setPlaceholderText("Ej: Cajón 3A, Caja Transparente #2, Estante B...")
-        if self.item_to_edit: self.location_input.setText(self.item_to_edit.get('storage_location', ''))
-        form.addRow("Lugar de Almacenado:", self.location_input)
-
-        self.stock_spin = QSpinBox()
-        self.stock_spin.setRange(0, 999999)
-        if self.item_to_edit: 
-            self.stock_spin.setValue(self.item_to_edit.get('stock_quantity', 0))
-        else: 
-            self.stock_spin.setValue(0)
-        self.stock_spin.setEnabled(False)
-        self.stock_spin.setToolTip("El stock se gestiona exclusivamente desde el módulo Bodega.")
-        form.addRow("Cantidad en Stock:", self.stock_spin)
-
         self.min_stock_spin = QSpinBox()
         self.min_stock_spin.setRange(0, 999999)
         if self.item_to_edit: self.min_stock_spin.setValue(self.item_to_edit.get('min_stock_quantity', 0))
@@ -114,18 +332,6 @@ class ComponentDialog(QDialog):
         currency = getattr(settings.general, 'cost_currency', 'CLP')
         self.cost_spin.setSuffix(f" {currency}")
         form.addRow("Costo Unitario:", self.cost_spin)
-
-        self.tested_check = QCheckBox("Componente probado / testeado funcionalmente")
-        if self.item_to_edit: self.tested_check.setChecked(self.item_to_edit.get('tested', True))
-        else: self.tested_check.setChecked(True)
-        form.addRow("Estado de Prueba:", self.tested_check)
-
-        self.condition_combo = QComboBox()
-        self.condition_combo.addItems(self.lists.get('component_conditions', []))
-        if self.item_to_edit:
-            idx = self.condition_combo.findText(self.item_to_edit.get('condition', 'Nuevo (Sin uso)'))
-            if idx >= 0: self.condition_combo.setCurrentIndex(idx)
-        form.addRow("Condición Física:", self.condition_combo)
 
         self.datasheet_input = QLineEdit()
         self.datasheet_input.setPlaceholderText("https://... o ruta a PDF de Datasheet")
@@ -152,6 +358,70 @@ class ComponentDialog(QDialog):
         form.addRow("Pinout (Imagen):", pinout_row_layout)
 
         layout.addLayout(form)
+
+        # Herramienta Integrada de Almacenamientos (Principal + Adicionales; Stock solo lectura, gestionado en Bodega)
+        if self.item_to_edit:
+            self.primary_storage = {
+                'label': self.item_to_edit.get('condition', 'Nuevo (Sin uso)'),
+                'location': self.item_to_edit.get('storage_location', ''),
+                'quantity': int(self.item_to_edit.get('stock_quantity', 0)),
+                'tested': bool(self.item_to_edit.get('tested', True)),
+            }
+            self.extra_storages = [
+                {
+                    'label': s.get('label', 'Reciclado / Recuperado'),
+                    'location': s.get('location', ''),
+                    'quantity': max(0, int(s.get('quantity', 0))),
+                    'tested': bool(s.get('tested', True)),
+                }
+                for s in self.item_to_edit.get('extra_storages', []) if isinstance(s, dict)
+            ]
+        else:
+            self.primary_storage = {
+                'label': 'Nuevo (Sin uso)',
+                'location': '',
+                'quantity': 0,
+                'tested': True,
+            }
+            self.extra_storages = []
+
+        gb_extra = QGroupBox("Almacenamientos Integrados (Stock gestionado desde Bodega)")
+        gb_lay = QVBoxLayout(gb_extra)
+        gb_lay.setSpacing(6)
+
+        self.extra_table = QTableWidget(0, 4)
+        self.extra_table.setHorizontalHeaderLabels(["Condición / Tipo", "Ubicación", "Stock", "Testeado"])
+        self.extra_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.extra_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.extra_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.extra_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.extra_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.extra_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.extra_table.setMinimumHeight(110)
+        self.extra_table.setMaximumHeight(145)
+        self.extra_table.itemDoubleClicked.connect(lambda _: self._edit_extra_storage())
+        gb_lay.addWidget(self.extra_table)
+
+        extra_btns = QHBoxLayout()
+        self.lbl_stock_summary = QLabel()
+        self.lbl_stock_summary.setStyleSheet("font-size: 11px; color: #475569; font-weight: bold;")
+        extra_btns.addWidget(self.lbl_stock_summary, 1)
+
+        btn_add_extra = QPushButton("+ Agregar")
+        btn_add_extra.setStyleSheet("background-color: #1976D2; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
+        btn_add_extra.clicked.connect(self._add_extra_storage)
+        btn_edit_extra = QPushButton("Editar")
+        btn_edit_extra.clicked.connect(self._edit_extra_storage)
+        btn_del_extra = QPushButton("Eliminar")
+        btn_del_extra.setStyleSheet("background-color: #c62828; color: white; padding: 4px 10px; border-radius: 4px;")
+        btn_del_extra.clicked.connect(self._del_extra_storage)
+        extra_btns.addWidget(btn_add_extra)
+        extra_btns.addWidget(btn_edit_extra)
+        extra_btns.addWidget(btn_del_extra)
+        gb_lay.addLayout(extra_btns)
+
+        layout.addWidget(gb_extra)
+        self._refresh_extra_storages_table()
 
         btn_layout = QHBoxLayout()
         if self.item_to_edit:
@@ -239,17 +509,72 @@ class ComponentDialog(QDialog):
             'name': name,
             'type': self.type_combo.currentText(),
             'category': self.category_combo.currentText().strip(),
-            'storage_location': self.location_input.text().strip(),
-            'stock_quantity': self.stock_spin.value(),
+            'storage_location': self.primary_storage.get('location', ''),
+            'stock_quantity': self.primary_storage.get('quantity', 0),
             'min_stock_quantity': self.min_stock_spin.value(),
             'cost_value': self.cost_spin.value(),
-            'tested': self.tested_check.isChecked(),
-            'condition': self.condition_combo.currentText(),
+            'tested': bool(self.primary_storage.get('tested', True)),
+            'condition': self.primary_storage.get('label', 'Nuevo (Sin uso)'),
             'datasheet': self.datasheet_input.text().strip(),
             'pinout_image': pinout_val,
+            'extra_storages': self.extra_storages,
             'movements': self.item_to_edit.get('movements', []) if self.item_to_edit else []
         })
         self.accept()
+
+    def _refresh_extra_storages_table(self):
+        self.extra_table.setRowCount(0)
+        all_rows = [(True, self.primary_storage)] + [(False, s) for s in self.extra_storages]
+        base_stock = 0
+        extra_total = 0
+        for row_idx, (is_primary, st) in enumerate(all_rows):
+            self.extra_table.insertRow(row_idx)
+            self.extra_table.setItem(row_idx, 0, QTableWidgetItem(st.get('label', '')))
+            self.extra_table.setItem(row_idx, 1, QTableWidgetItem(st.get('location', '') or "Sin definir"))
+            qty = max(0, int(st.get('quantity', 0)))
+            if is_primary:
+                base_stock = qty
+            else:
+                extra_total += qty
+            q_item = QTableWidgetItem(str(qty))
+            q_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.extra_table.setItem(row_idx, 2, q_item)
+            t_item = QTableWidgetItem("Sí" if st.get('tested', True) else "No")
+            t_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.extra_table.setItem(row_idx, 3, t_item)
+        self.lbl_stock_summary.setText(
+            f"Stock Total: {base_stock + extra_total} unidades ({len(all_rows)} {'ubicaciones' if len(all_rows) > 1 else 'ubicación'})"
+        )
+
+    def _add_extra_storage(self):
+        conds = self.lists.get('component_conditions', [])
+        dlg = ExtraStorageDialog(conditions=conds, is_primary=False, parent=self)
+        if dlg.exec() and dlg.storage_data:
+            self.extra_storages.append(dlg.storage_data)
+            self._refresh_extra_storages_table()
+
+    def _edit_extra_storage(self):
+        row = self.extra_table.currentRow()
+        conds = self.lists.get('component_conditions', [])
+        if row == 0:
+            dlg = ExtraStorageDialog(self.primary_storage, conditions=conds, is_primary=True, parent=self)
+            if dlg.exec() and dlg.storage_data:
+                self.primary_storage = dlg.storage_data
+                self._refresh_extra_storages_table()
+        elif 1 <= row <= len(self.extra_storages):
+            dlg = ExtraStorageDialog(self.extra_storages[row - 1], conditions=conds, is_primary=False, parent=self)
+            if dlg.exec() and dlg.storage_data:
+                self.extra_storages[row - 1] = dlg.storage_data
+                self._refresh_extra_storages_table()
+
+    def _del_extra_storage(self):
+        row = self.extra_table.currentRow()
+        if row == 0:
+            QMessageBox.information(self, "Aviso", "El almacenamiento principal no se puede eliminar; usa 'Editar' para modificarlo.")
+            return
+        if 1 <= row <= len(self.extra_storages):
+            self.extra_storages.pop(row - 1)
+            self._refresh_extra_storages_table()
 
 
 class PinoutViewerDialog(QDialog):
@@ -1203,7 +1528,9 @@ class LabSettingsDialog(QDialog):
                     used_by.append(f"Componente: {item.get('name')}")
         elif list_key == 'component_conditions':
             for item in self.plugin_data.get('components', []):
-                if item.get('condition') == value:
+                if item.get('condition') == value or any(
+                    s.get('label') == value for s in item.get('extra_storages', []) if isinstance(s, dict)
+                ):
                     used_by.append(f"Componente: {item.get('name')}")
         elif list_key == 'tool_types':
             for item in self.plugin_data.get('tools', []):
@@ -1250,8 +1577,15 @@ class LabSettingsDialog(QDialog):
                     updated_count += 1
         elif list_key == 'component_conditions':
             for item in self.plugin_data.get('components', []):
+                changed = False
                 if item.get('condition') == old_value:
                     item['condition'] = new_value
+                    changed = True
+                for s in item.get('extra_storages', []):
+                    if isinstance(s, dict) and s.get('label') == old_value:
+                        s['label'] = new_value
+                        changed = True
+                if changed:
                     updated_count += 1
         elif list_key == 'tool_types':
             for item in self.plugin_data.get('tools', []):
@@ -2239,26 +2573,37 @@ class ComponentPDFExportDialog(QDialog):
     def __init__(self, component: dict, datasheets: list = None, parent=None):
         super().__init__(parent)
         self.component = component or {}
-        self.datasheets = datasheets or []
+        # Normalizar a tuplas (name, doc_type, path) aceptando también (name, path)
+        norm_docs = []
+        for entry in (datasheets or []):
+            if len(entry) == 3:
+                norm_docs.append(entry)
+            elif len(entry) == 2:
+                norm_docs.append((entry[0], "Documento", entry[1]))
+        self.datasheets = norm_docs
         self.export_config = None
 
         self.setWindowTitle("Exportar Ficha de Componente a PDF")
-        self.setMinimumWidth(450)
+        self.setMinimumWidth(490)
         self._setup_ui()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
 
-        # 1. Cabecera informativa del componente
+        # 1. Cabecera informativa del componente (incluyendo almacenamientos adicionales)
         comp_name = self.component.get('name', 'Componente')
         comp_type = self.component.get('type', 'N/A')
         comp_cat = self.component.get('category', 'N/A')
-        stock_qty = self.component.get('stock_quantity', 0)
+        stock_main = self.component.get('stock_quantity', 0)
+        extra_storages = [s for s in self.component.get('extra_storages', []) if isinstance(s, dict)]
+        extra_qty = sum(max(0, int(s.get('quantity', 0))) for s in extra_storages)
+        total_stock = stock_main + extra_qty
+        loc_info = f" | Almacenes: {1 + len(extra_storages)}" if extra_storages else ""
 
         info_box = QLabel(
             f"Componente: <b style='color: #FFFFFF;'>{comp_name}</b><br>"
-            f"<span style='color: #A0A5C0;'>Tipo: {comp_type} | Encapsulado: {comp_cat} | Stock: {stock_qty} un.</span>"
+            f"<span style='color: #A0A5C0;'>Tipo: {comp_type} | Encapsulado: {comp_cat} | Stock Total: {total_stock} un.{loc_info}</span>"
         )
         info_box.setStyleSheet(
             "background: rgba(255, 255, 255, 0.06); color: #E0E0E0; font-size: 13px; "
@@ -2278,37 +2623,112 @@ class ComponentPDFExportDialog(QDialog):
         form.addRow("Formato de Página:", self.format_combo)
         layout.addLayout(form)
 
-        # 3. Opciones de Datasheet
-        ds_box = QGroupBox("Opciones de Datasheet")
+        # 3. Secciones de la Ficha (Pinout, Movimientos, Pruebas de Medición)
+        sec_box = QGroupBox("Secciones a Incluir en la Ficha")
+        sec_box.setStyleSheet("QGroupBox { font-weight: bold; color: #f9e2af; margin-top: 6px; }")
+        sec_layout = QVBoxLayout(sec_box)
+        sec_layout.setSpacing(6)
+
+        has_pinout = bool(str(self.component.get('pinout_image', '') or '').strip())
+        self.chk_pinout = QCheckBox(
+            "Incluir diagrama de Pinout del componente" if has_pinout
+            else "Incluir diagrama de Pinout (Sin imagen de pinout asignada)"
+        )
+        self.chk_pinout.setChecked(has_pinout)
+        self.chk_pinout.setEnabled(has_pinout)
+        sec_layout.addWidget(self.chk_pinout)
+
+        movements = self.component.get('movements', [])
+        num_movs = len(movements)
+        mov_label = f"Incluir historial de movimientos ({num_movs} registrados)" if num_movs > 0 else "Incluir historial de movimientos (Sin registros)"
+        self.chk_movements = QCheckBox(mov_label)
+        self.chk_movements.setChecked(num_movs > 0)
+        sec_layout.addWidget(self.chk_movements)
+
+        test_items = [t for t in self.component.get('test_items', []) if isinstance(t, dict)]
+        test_results = [r for r in self.component.get('test_results', []) if isinstance(r, dict)]
+        total_t = len(test_items) + len(test_results)
+        tests_label = (
+            f"Incluir procedimientos, medidores y resultados ({total_t} disponibles)"
+            if total_t > 0 else "Incluir pruebas y resultados de medición (Sin registros)"
+        )
+        self.chk_tests = QCheckBox(tests_label)
+        self.chk_tests.setChecked(total_t > 0)
+        self.chk_tests.setEnabled(total_t > 0)
+        sec_layout.addWidget(self.chk_tests)
+
+        if total_t > 0:
+            self.tests_list = QListWidget()
+            self.tests_list.setMaximumHeight(110)
+            self.tests_list.setStyleSheet(
+                "QListWidget { background-color: #1e1e2e; color: #cdd6f4; border: 1px solid #2d314e; border-radius: 4px; padding: 4px; }"
+            )
+            for ti in test_items:
+                lbl_ti = f"{ti.get('name', 'Elemento')} ({ti.get('type', 'Prueba')})"
+                if ti.get('equipment_name'):
+                    lbl_ti += f" - {ti.get('equipment_name')}"
+                it_w = QListWidgetItem(lbl_ti)
+                it_w.setData(Qt.ItemDataRole.UserRole, {"kind": "item", "data": ti})
+                it_w.setFlags(it_w.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                it_w.setCheckState(Qt.CheckState.Checked)
+                self.tests_list.addItem(it_w)
+            for tr in test_results:
+                st_lbl = tr.get('status_label', 'Pasa' if tr.get('passed') else 'Rechazado')
+                lbl_tr = f"[Resultado] {tr.get('test_name', 'Medición')} - {st_lbl} ({tr.get('date', '')})"
+                it_w = QListWidgetItem(lbl_tr)
+                it_w.setData(Qt.ItemDataRole.UserRole, {"kind": "result", "data": tr})
+                it_w.setFlags(it_w.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                it_w.setCheckState(Qt.CheckState.Checked)
+                self.tests_list.addItem(it_w)
+            sec_layout.addWidget(self.tests_list)
+            self.chk_tests.toggled.connect(self.tests_list.setEnabled)
+        else:
+            self.tests_list = None
+
+        layout.addWidget(sec_box)
+
+        # 4. Opciones de Documentos Anexos y Datasheets
+        ds_box = QGroupBox("Documentos Anexos y Datasheets")
         ds_box.setStyleSheet("QGroupBox { font-weight: bold; color: #f9e2af; margin-top: 6px; }")
         ds_layout = QVBoxLayout(ds_box)
         ds_layout.setSpacing(8)
 
-        self.chk_datasheet = QCheckBox("Adjuntar páginas del Datasheet al documento")
+        self.chk_datasheet = QCheckBox("Adjuntar documentos anexos seleccionados al PDF")
         has_datasheets = len(self.datasheets) > 0
 
         if has_datasheets:
             self.chk_datasheet.setChecked(True)
             ds_layout.addWidget(self.chk_datasheet)
 
-            # Selector de archivo si hay más de uno
-            if len(self.datasheets) > 1:
-                ds_sel_layout = QHBoxLayout()
-                ds_sel_layout.addWidget(QLabel("Datasheet:"))
-                self.ds_combo = QComboBox()
-                for name, path in self.datasheets:
-                    self.ds_combo.addItem(name, path)
-                ds_sel_layout.addWidget(self.ds_combo, 1)
-                ds_layout.addLayout(ds_sel_layout)
-            else:
-                self.ds_combo = None
+            self.docs_list = QListWidget()
+            self.docs_list.setMaximumHeight(120)
+            self.docs_list.setStyleSheet(
+                "QListWidget { background-color: #1e1e2e; color: #cdd6f4; border: 1px solid #2d314e; border-radius: 4px; padding: 4px; }"
+            )
+            first_pdf_checked = False
+            for name, dtype, path in self.datasheets:
+                clean_dtype = str(dtype or "Documento").replace("🖼️ ", "").replace("📖 ", "").replace("📄 ", "")
+                ext = os.path.splitext(path)[1].upper().lstrip(".") or "ARCHIVO"
+                item = QListWidgetItem(f"{name} ({clean_dtype} - {ext})")
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                # Marcar por defecto el primer PDF; los demás quedan disponibles para seleccionar
+                if not first_pdf_checked and path.lower().endswith('.pdf'):
+                    item.setCheckState(Qt.CheckState.Checked)
+                    first_pdf_checked = True
+                else:
+                    item.setCheckState(Qt.CheckState.Unchecked)
+                self.docs_list.addItem(item)
+            if not first_pdf_checked and self.docs_list.count() > 0:
+                self.docs_list.item(0).setCheckState(Qt.CheckState.Checked)
+            ds_layout.addWidget(self.docs_list)
 
-            # Opciones de páginas (1, 2 primeras o completo)
+            # Opciones de páginas para PDFs anexos
             pages_row = QHBoxLayout()
-            pages_row.setContentsMargins(20, 0, 0, 0)
-            self.radio_ds_1 = QRadioButton("Primera página (Pág. 1)")
-            self.radio_ds_2 = QRadioButton("Dos primeras páginas (Págs. 1 y 2)")
-            self.radio_ds_all = QRadioButton("Datasheet completo")
+            pages_row.setContentsMargins(10, 0, 0, 0)
+            self.radio_ds_1 = QRadioButton("1.ª pág. (PDF)")
+            self.radio_ds_2 = QRadioButton("2 primeras págs. (PDF)")
+            self.radio_ds_all = QRadioButton("PDF completo")
             self.radio_ds_1.setChecked(True)
 
             self.ds_page_group = QButtonGroup(self)
@@ -2323,37 +2743,23 @@ class ComponentPDFExportDialog(QDialog):
             ds_layout.addLayout(pages_row)
 
             def _toggle_ds_options(checked):
+                self.docs_list.setEnabled(checked)
                 self.radio_ds_1.setEnabled(checked)
                 self.radio_ds_2.setEnabled(checked)
                 self.radio_ds_all.setEnabled(checked)
-                if self.ds_combo:
-                    self.ds_combo.setEnabled(checked)
 
             self.chk_datasheet.toggled.connect(_toggle_ds_options)
         else:
             self.chk_datasheet.setChecked(False)
             self.chk_datasheet.setEnabled(False)
-            self.chk_datasheet.setText("Adjuntar páginas del Datasheet (Sin datasheets asociados)")
+            self.chk_datasheet.setText("Adjuntar documentos anexos (Sin documentos asociados)")
             ds_layout.addWidget(self.chk_datasheet)
-            self.ds_combo = None
+            self.docs_list = None
             self.radio_ds_1 = None
             self.radio_ds_2 = None
             self.radio_ds_all = None
 
         layout.addWidget(ds_box)
-
-        # 4. Opciones de Movimientos de inventario
-        mov_box = QGroupBox("Historial de Inventario")
-        mov_box.setStyleSheet("QGroupBox { font-weight: bold; color: #f9e2af; margin-top: 6px; }")
-        mov_layout = QVBoxLayout(mov_box)
-
-        movements = self.component.get('movements', [])
-        num_movs = len(movements)
-        mov_label = f"Incluir historial de movimientos ({num_movs} registrados)" if num_movs > 0 else "Incluir historial de movimientos (Sin registros)"
-        self.chk_movements = QCheckBox(mov_label)
-        self.chk_movements.setChecked(num_movs > 0)
-        mov_layout.addWidget(self.chk_movements)
-        layout.addWidget(mov_box)
 
         # 5. Botones de acción
         btn_layout = QHBoxLayout()
@@ -2375,12 +2781,16 @@ class ComponentPDFExportDialog(QDialog):
         layout.addLayout(btn_layout)
 
     def _on_export(self):
-        ds_path = None
-        if self.chk_datasheet.isChecked() and self.datasheets:
-            if self.ds_combo:
-                ds_path = self.ds_combo.currentData()
-            else:
-                ds_path = self.datasheets[0][1]
+        attached_docs = []
+        if self.chk_datasheet.isChecked() and self.docs_list is not None:
+            for i in range(self.docs_list.count()):
+                it = self.docs_list.item(i)
+                if it.checkState() == Qt.CheckState.Checked:
+                    p = it.data(Qt.ItemDataRole.UserRole)
+                    if p:
+                        attached_docs.append((it.text(), p))
+
+        first_pdf = next((p for _, p in attached_docs if p.lower().endswith('.pdf')), None)
 
         ds_pages = 1
         if self.radio_ds_all and self.radio_ds_all.isChecked():
@@ -2388,12 +2798,29 @@ class ComponentPDFExportDialog(QDialog):
         elif self.radio_ds_2 and self.radio_ds_2.isChecked():
             ds_pages = 2
 
+        selected_test_items = []
+        selected_test_results = []
+        if self.chk_tests.isChecked() and self.tests_list is not None:
+            for i in range(self.tests_list.count()):
+                it_w = self.tests_list.item(i)
+                if it_w.checkState() == Qt.CheckState.Checked:
+                    payload = it_w.data(Qt.ItemDataRole.UserRole) or {}
+                    if payload.get("kind") == "item":
+                        selected_test_items.append(payload.get("data"))
+                    elif payload.get("kind") == "result":
+                        selected_test_results.append(payload.get("data"))
+
         self.export_config = {
             'page_format': self.format_combo.currentData(),
-            'include_datasheet': self.chk_datasheet.isChecked() and bool(ds_path),
+            'include_pinout': self.chk_pinout.isChecked(),
+            'include_movements': self.chk_movements.isChecked(),
+            'include_tests': self.chk_tests.isChecked() and (len(selected_test_items) + len(selected_test_results) > 0),
+            'selected_test_items': selected_test_items,
+            'selected_test_results': selected_test_results,
+            'include_datasheet': self.chk_datasheet.isChecked() and len(attached_docs) > 0,
             'datasheet_pages': ds_pages,
-            'datasheet_path': ds_path,
-            'include_movements': self.chk_movements.isChecked()
+            'datasheet_path': first_pdf,
+            'attached_docs': attached_docs if self.chk_datasheet.isChecked() else [],
         }
         self.accept()
 

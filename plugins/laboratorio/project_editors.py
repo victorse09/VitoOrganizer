@@ -221,6 +221,7 @@ class LibraryDocViewerWidget(QFrame):
                     "Información Técnica": "Informacion_Tecnica",
                     "Hojas de Seguridad": "Hojas_de_Seguridad",
                     "Imágenes": "Imagenes",
+                    "Otros Proyectos": "Otros_Proyectos",
                     "Otros Documentos": "Otros_Documentos"
                 }
                 sf = doc.get('subfolder') or subfolder_map.get(doc_type, "Otros_Documentos")

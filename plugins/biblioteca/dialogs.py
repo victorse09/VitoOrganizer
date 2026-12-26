@@ -48,6 +48,7 @@ class DocumentDialog(QDialog):
             "Información Técnica",
             "Hojas de Seguridad",
             "Software / Firmware / Drivers",
+            "Otros Proyectos",
             "Otros Documentos"
         ])
         if self.item_to_edit:

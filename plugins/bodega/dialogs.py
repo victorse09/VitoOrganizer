@@ -14,16 +14,17 @@ from PyQt6.QtWidgets import (
 class MovementDialog(QDialog):
     """Diálogo para registrar ingresos y retiros de stock."""
     
-    def __init__(self, item_name: str, current_stock: int, is_egreso: bool = False, current_cost: float = 0.0, parent=None):
+    def __init__(self, item_name: str, current_stock: int, is_egreso: bool = False, current_cost: float = 0.0, parent=None, extra_storages: list = None):
         super().__init__(parent)
         self.item_name = item_name
         self.current_stock = current_stock
         self.is_egreso = is_egreso
         self.current_cost = current_cost
+        self.extra_storages = [s for s in (extra_storages or []) if isinstance(s, dict)]
         self.movement_data = None
 
         self.setWindowTitle("Registrar Egreso / Retiro" if is_egreso else "Registrar Ingreso de Stock")
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(400)
         self._setup_ui()
 
     def _setup_ui(self):
@@ -31,11 +32,24 @@ class MovementDialog(QDialog):
         layout.setSpacing(14)
 
         # Cabecera con nombre del ítem
-        lbl_info = QLabel(f"Elemento: <b style='color: #FFFFFF;'>{self.item_name}</b><br>Stock Actual: <b style='color: #FFFFFF;'>{self.current_stock}</b>")
+        extra_total = sum(max(0, int(s.get('quantity', 0))) for s in self.extra_storages)
+        total_txt = f"{self.current_stock + extra_total} ({1 + len(self.extra_storages)} ubicaciones)" if self.extra_storages else str(self.current_stock)
+        lbl_info = QLabel(f"Elemento: <b style='color: #FFFFFF;'>{self.item_name}</b><br>Stock Actual: <b style='color: #FFFFFF;'>{total_txt}</b>")
         lbl_info.setStyleSheet("color: #E0E0E0; font-size: 13px; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 4px;")
         layout.addWidget(lbl_info)
 
         form = QFormLayout()
+
+        self.storage_combo = None
+        if self.extra_storages:
+            self.storage_combo = QComboBox()
+            self.storage_combo.addItem(f"Ubicación 1 — Stock: {self.current_stock}", -1)
+            for idx, st in enumerate(self.extra_storages):
+                lbl = st.get('label', 'Almacenamiento')
+                loc = st.get('location', '')
+                qty = max(0, int(st.get('quantity', 0)))
+                self.storage_combo.addItem(f"{lbl} ({loc}) — Stock: {qty}", idx)
+            form.addRow("Almacenamiento:", self.storage_combo)
 
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
@@ -93,19 +107,31 @@ class MovementDialog(QDialog):
         notes = self.notes_input.text().strip()
         op_type = "egreso" if self.type_combo.currentIndex() == 1 else "ingreso"
 
-        if op_type == "egreso" and qty > self.current_stock:
+        storage_idx = self.storage_combo.currentData() if self.storage_combo is not None else -1
+        avail_stock = self.current_stock if storage_idx < 0 else max(0, int(self.extra_storages[storage_idx].get('quantity', 0)))
+
+        if op_type == "egreso" and qty > avail_stock:
             QMessageBox.warning(
                 self, "Stock Insuficiente",
-                f"No puedes retirar {qty} unidades. El stock actual es de {self.current_stock}."
+                f"No puedes retirar {qty} unidades. El stock disponible en ese almacenamiento es de {avail_stock}."
             )
             return
+
+        final_notes = notes if notes else ("Retiro de inventario" if op_type == "egreso" else "Ingreso de inventario")
+        storage_label = "Ubicación 1"
+        if storage_idx >= 0:
+            st = self.extra_storages[storage_idx]
+            storage_label = f"{st.get('label', 'Almacenamiento')} ({st.get('location', '')})"
+            final_notes = f"[{storage_label}] {final_notes}"
 
         self.movement_data = {
             'date': self.date_edit.date().toString("dd/MM/yyyy"),
             'type': op_type,
             'quantity': qty,
-            'notes': notes if notes else ("Retiro de inventario" if op_type == "egreso" else "Ingreso de inventario"),
-            'cost_value': self.cost_spin.value() if op_type == "ingreso" else 0.0
+            'notes': final_notes,
+            'cost_value': self.cost_spin.value() if op_type == "ingreso" else 0.0,
+            'storage_index': storage_idx,
+            'storage_label': storage_label,
         }
         self.accept()
 

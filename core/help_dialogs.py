@@ -451,13 +451,28 @@ class InstructionsDialog(QDialog):
 
     def _get_doc_red(self) -> str:
         return f"""
-        <h2 style='color:#a6e3a1;'>{self._svg('globe.svg', 18)} 14. Conectividad y Red Local</h2>
-        <p>Herramientas para compartir y sincronizar agendas en red local (LAN).</p>
+        <h2 style='color:#a6e3a1;'>{self._svg('globe.svg', 18)} 14. Conectividad: Red Local, Nube, Samba y NFS</h2>
+        <p>Accede desde el menú <b>Utilidades ➔ Conectividad de Red y Sincronización</b> para compartir o respaldar tu agenda entre varios equipos.</p>
 
-        <h3 style='color:#f9e2af;'>{self._svg('sync.svg', 16)} Servidor y Cliente</h3>
+        <h3 style='color:#f9e2af;'>{self._svg('sync.svg', 16)} 1. Modo Servidor y Modo Cliente (Red Local LAN)</h3>
         <ul>
-            <li><b>Modo Servidor:</b> Comparte tu agenda localmente con protección por contraseña.</li>
-            <li><b>Modo Cliente:</b> Sincroniza cambios asíncronamente en ambas direcciones con barra de progreso.</li>
+            <li><b>Modo Servidor:</b> Abre tu agenda, define un puerto (ej. <code>8080</code>) y una contraseña, y pulsa <i>Iniciar Servidor</i>. Podrás ver los equipos conectados, su IP y bloquear o desconectar clientes.</li>
+            <li><b>Modo Cliente:</b> Ingresa la IP del servidor, puerto, contraseña y nombre de tu equipo. Usa <i>Probar Conectividad</i> y luego elige <i>Recibir del Servidor</i>, <i>Subir al Servidor</i> o <i>Sincronización Bidireccional</i>.</li>
+        </ul>
+
+        <h3 style='color:#f9e2af;'>{self._svg('globe.svg', 16)} 2. Sincronización en la Nube (ownCloud, Drive, OneDrive, Dropbox, MEGA, iCloud, Box)</h3>
+        <ul>
+            <li><b>ownCloud / Nextcloud (WebDAV):</b> Selecciona <i>ownCloud / Nextcloud (WebDAV)</i>, ingresa la URL de tu servidor, usuario, contraseña y el nombre de la carpeta en la nube (ej. <code>VitoOrganizer/MiAgenda</code>). Si la carpeta no existe, se creará automáticamente.</li>
+            <li><b>Google Drive, OneDrive, Dropbox, MEGA, iCloud y Box:</b> Selecciona el proveedor y el método de conexión disponible (WebDAV en Box, Token API en Dropbox, carpeta local sincronizada del cliente oficial o remoto <code>rclone</code>).</li>
+            <li><b>Subir Todo (Inicial):</b> Sube toda tu agenda local hacia la carpeta remota asignada.</li>
+            <li><b>Descargar Todo (Otro Equipo):</b> En un equipo nuevo (incluso sin agenda abierta), abre Conectividad ➔ Nube, ingresa tus credenciales y pulsa <i>Descargar Todo (Otro Equipo)</i> para elegir dónde guardar la agenda y abrirla automáticamente.</li>
+            <li><b>Sincronizar Modificados (Manual o Automática):</b> Pulsa <i>Sincronizar Modificados</i> manualmente o marca <i>Sincronización automática cada N min</i> para actualizar en segundo plano solo los archivos modificados.</li>
+        </ul>
+
+        <h3 style='color:#f9e2af;'>{self._svg('open_folder.svg', 16)} 3. Servidores de Red Samba (SMB) y NFS</h3>
+        <ul>
+            <li><b>Samba (SMB / Red Local):</b> Selecciona <i>Samba (SMB / Red Local)</i>, indica la ruta del recurso compartido (ej. <code>//192.168.1.50/compartido</code> o una carpeta montada como <code>/mnt/samba</code>), tu usuario, contraseña y subcarpeta destino.</li>
+            <li><b>NFS (Network File System):</b> Selecciona <i>NFS (Network File System)</i> e indica tu punto de montaje local (ej. <code>/mnt/nfs</code>) o export montado (<code>servidor:/ruta</code>) y la subcarpeta de la agenda.</li>
         </ul>
         """
 
@@ -649,7 +664,8 @@ class InformationDialog(QDialog):
         lbl_ico = QLabel()
         ico_p = os.path.join(icons_dir, 'document.svg')
         if os.path.exists(ico_p):
-            lbl_ico.setPixmap(QPixmap(ico_p).scaled(24, 24, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            from plugins.biblioteca.doc_translator import get_themed_svg_icon
+            lbl_ico.setPixmap(get_themed_svg_icon(ico_p, '#89b4fa', 24).pixmap(QSize(24, 24)))
         hdr_layout.addWidget(lbl_ico)
 
         lbl_hdr = QLabel("<b>Centro de Información y Documentación Técnica (Markdown)</b>")
@@ -735,7 +751,11 @@ class InformationDialog(QDialog):
         self.list_docs.clear()
         q = self.txt_search.text().lower().strip()
         doc_ico_path = os.path.join(self.icons_dir, 'document.svg')
-        doc_icon = QIcon(doc_ico_path) if os.path.exists(doc_ico_path) else QIcon()
+        if os.path.exists(doc_ico_path):
+            from plugins.biblioteca.doc_translator import get_themed_svg_icon
+            doc_icon = get_themed_svg_icon(doc_ico_path, '#89b4fa', 18)
+        else:
+            doc_icon = QIcon()
         for doc in self.docs:
             if not q or q in doc['title'].lower() or q in doc['filename'].lower():
                 item = QListWidgetItem(doc_icon, doc['title'])
@@ -807,6 +827,30 @@ class VersionDialog(QDialog):
         """)
 
         changelog_html = """
+        <h3 style='color: #a6e3a1; margin-bottom: 4px;'>v.2.15 - Diciembre 2026</h3>
+        <ul style='margin-top: 4px; line-height: 1.5;'>
+            <li><b>Almacenamientos Adicionales y Stock Múltiple en Componentes y Bodega:</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Herramienta Integrada de Almacenamientos:</b> En <b>Laboratorio → Componentes</b> (<code>ComponentDialog</code>), el almacenamiento principal (<i>Nuevo / Usado</i>) y los adicionales (<i>Reciclado, Reserva, Taller</i>) se gestionan en una sola tabla con ubicación, stock actual (solo lectura) y campo <b>Testeado: Sí / No</b>.</li>
+                    <li><b>Reflejo en Ficha Derecha y Edición desde Bodega:</b> La ficha derecha de Laboratorio y las vistas de <b>Bodega</b> suman automáticamente la existencia total; desde Bodega se pueden editar los almacenamientos (<code>StoragesManagerDialog</code>) y registrar ingresos o retiros dirigidos al almacenamiento principal o a cualquier almacenamiento adicional.</li>
+                </ul>
+            </li>
+            <li><b>Nueva Categoría "Otros Proyectos" en Biblioteca:</b> Incorporación de la categoría <i>Otros Proyectos</i> en la barra lateral, diálogo de documentos y carpeta portable <code>biblioteca/Otros_Proyectos/</code> (prefijo <code>proj</code>).</li>
+            <li><b>Herramienta de Pruebas y Testeos de Componentes (<code>tools/component_testing.py</code>):</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>Botones Compactos SVG y Vista Dividida:</b> Botón de Movimientos convertido a solo ícono (<code>28×26 px</code>) y nuevo botón de <b>Pruebas y Testeos</b> (<code>test_probe.svg</code>) que traslada la ficha del componente a la página izquierda (con botón <i>Volver</i>) y abre el gestor de pruebas en la página derecha.</li>
+                    <li><b>Procedimientos, Tablas JSON, Ejecución y Resultados PDF:</b> Soporte para <i>Procedimiento y Texto</i> (editor enriquecido en carpeta del componente), <i>Medidor</i> (desde Instrumentos/Herramientas), <i>Tabla Laboratorio</i> (tablas JSON Parámetro/Valor/Unidad), <i>Prueba Instrumento</i>, <i>Prueba de Laboratorio</i> (Pasa / Rechaza) y vista de <b>Resultados</b> con exportación a PDF.</li>
+                </ul>
+            </li>
+            <li><b>Sincronización en la Nube (<code>core/cloud_sync.py</code> y <code>core/connectivity.py</code>):</b>
+                <ul style='margin-top: 2px;'>
+                    <li><b>ownCloud / Nextcloud, Nube Multi-Proveedor, Samba y NFS:</b> Nueva pestaña <i>Nube / Cloud</i> en Conectividad con soporte WebDAV (URL, usuario, contraseña y creación automática de carpeta), API Token (Dropbox), <code>rclone</code>, Carpeta Sincronizada para <i>Google Drive, OneDrive, Dropbox, MEGA, iCloud y Box</i>, además de servidores <b>Samba (SMB)</b> y <b>NFS</b>.</li>
+                    <li><b>Sincronización Inicial, Otro Equipo y Automática:</b> Subir Todo, Descargar Todo en otro equipo y sincronización incremental manual o automática en segundo plano por intervalo de minutos.</li>
+                    <li><b>Documentación e Íconos SVG:</b> Se agregaron las instrucciones completas de Conectividad (LAN, Nube, Samba y NFS), el documento técnico <code>docs/ARQUITECTURA_CONECTIVIDAD.md</code> en <i>Información Técnica</i> y se estandarizaron los íconos SVG tintados eliminando emojis residuales.</li>
+                </ul>
+            </li>
+        </ul>
+
         <h3 style='color: #a6e3a1; margin-bottom: 4px;'>v.2.14 - Noviembre 2026</h3>
         <ul style='margin-top: 4px; line-height: 1.5;'>
             <li><b>Nuevo Procesador de Documentos Tipo MS Word / LibreOffice Writer (Laboratorio y Documentos Doki):</b>
@@ -993,7 +1037,7 @@ class VersionDialog(QDialog):
                 <ul style='margin-top: 2px;'>
                     <li><b>Formato Contenedor Propio <code>.doki</code>:</b> Estructura ZIP que almacena <code>metadata.json</code>, <code>content.html</code>, <code>content.xml</code> y carpeta <code>images/</code> con recursos locales.</li>
                     <li><b>Formato de Hoja y Maquetación:</b> Tamaños de página configurables (<b>Carta [Predeterminado]</b>, <b>Oficio</b>, <b>A4</b>, <b>A3</b>, <b>A5</b>), orientación <b>Vertical / Horizontal</b> y márgenes personalizables.</li>
-                    <li><b>Salto de Página y Alineación:</b> Botón dedicado <i>📄 Salto de Página</i> con paginación formal en vista y PDF, más alineación a la izquierda, centrado, derecha y justificado.</li>
+                    <li><b>Salto de Página y Alineación:</b> Botón dedicado <i>Salto de Página</i> con paginación formal en vista y PDF, más alineación a la izquierda, centrado, derecha y justificado.</li>
                     <li><b>Editor en Modo de Página Única:</b> Editor de texto enriquecido a pantalla completa con herramientas de formato (negrita, cursiva, subrayado, tamaños de fuente, colores, resaltador, viñetas, listas numeradas, tablas personalizadas, imágenes locales y fórmulas matemáticas LaTeX).</li>
                     <li><b>Exportación Multiformato Nativa:</b> Exportación directa a <b>PDF</b> (respetando tamaños de hoja y saltos), <b>EPUB</b> (libros electrónicos), <b>OpenDocument (.odt)</b> y <b>XML</b> semántico.</li>
                     <li><b>Integración con Visor y Traductor:</b> Permite enviar texto seleccionado, texto reconocido por OCR, recortes de imágenes y traducciones directamente al documento Doki.</li>
@@ -1013,9 +1057,9 @@ class VersionDialog(QDialog):
                     <li><b>Traducción Especializada de Texto:</b> Traduce selección de texto, texto reconocido por OCR, página completa o rango de páginas.</li>
                     <li><b>Integración Multimotor:</b>
                         <ul>
-                            <li><b>🤖 IA Local (LM Studio / Ollama):</b> Modelos locales con prompt de ingeniería que preserva términos clave (MOSFET, PCB, PWM, SPI, I2C, UART), unidades eléctricas y fórmulas matemáticas.</li>
-                            <li><b>🌐 Servicio Online:</b> Traducción web rápida sin configuraciones adicionales.</li>
-                            <li><b>💾 Motor Local Offline:</b> Traductor de reglas y léxico especializado en electrónica que opera 100% sin conexión a internet.</li>
+                            <li><b>IA Local (LM Studio / Ollama):</b> Modelos locales con prompt de ingeniería que preserva términos clave (MOSFET, PCB, PWM, SPI, I2C, UART), unidades eléctricas y fórmulas matemáticas.</li>
+                            <li><b>Servicio Online:</b> Traducción web rápida sin configuraciones adicionales.</li>
+                            <li><b>Motor Local Offline:</b> Traductor de reglas y léxico especializado en electrónica que opera 100% sin conexión a internet.</li>
                         </ul>
                     </li>
                     <li><b>Diálogo Interactivo:</b> Vista comparativa lado a lado (Original vs Español), copiado al portapapeles y guardado en archivo <code>.txt</code>.</li>
@@ -1136,26 +1180,26 @@ class VersionDialog(QDialog):
                 </ul>
             </li>
             <li><b>PDF de Listas de Chequeo de Herramientas:</b> Optimización del diseño en la exportación PDF reemplazando tablas por listados en columnas con casillas de verificación (checkboxes).</li>
-            <li><b>Integración de Documentación Biblioteca a Proyectos (`LibraryDocViewerWidget`):</b> Sincronización bidireccional entre la Biblioteca y Desarrollo/Proyectos con visor especializado y botón directo <b>`📂 Abrir Archivo Físico`</b>.</li>
+            <li><b>Integración de Documentación Biblioteca a Proyectos (`LibraryDocViewerWidget`):</b> Sincronización bidireccional entre la Biblioteca y Desarrollo/Proyectos con visor especializado y botón directo <b>`Abrir Archivo Físico`</b>.</li>
         </ul>
         <h3 style='color: #89b4fa; margin-bottom: 4px;'>v.2.9 - Julio 2026</h3>
         <ul style='margin-top: 4px; line-height: 1.5;'>
-            <li><b>Asistente de IA Flotante & Capacidad de Agente (`AIAssistantDialog`):</b> Nueva herramienta en el menú Utilidades (`Ctrl+Shift+I`) y la barra de herramientas principal. Abre una ventana flotante independiente (con traba `📌 Trabar Arriba` sobre la agenda) que permite:
+            <li><b>Asistente de IA Flotante & Capacidad de Agente (`AIAssistantDialog`):</b> Nueva herramienta en el menú Utilidades (`Ctrl+Shift+I`) y la barra de herramientas principal. Abre una ventana flotante independiente (con traba `Trabar Arriba` sobre la agenda) que permite:
                 <ul style='margin-top: 2px;'>
                     <li><b>Conexión a Modelos de IA Locales:</b> Integración directa con <b>LM Studio</b> (OpenAI API), <b>Ollama</b> (API Nativa) y servidores OpenAI personalizados.</li>
                     <li><b>Capacidad de Agente Autónoma (`AgentToolsManager`):</b> Inspección en tiempo real de los datos de la agenda (componentes de laboratorio, proyectos de desarrollo, notas, inventario y métricas).</li>
-                    <li><b>Copia Rápida de Respuestas y Código:</b> Botones dedicados `💻 Copiar Código #N` en bloques de código y `📋 Copiar Respuesta` completa.</li>
+                    <li><b>Copia Rápida de Respuestas y Código:</b> Botones dedicados `Copiar Código #N` en bloques de código y `Copiar Respuesta` completa.</li>
                     <li><b>Prompts Rápidos y Exportación:</b> Botones de consulta rápida y exportación del historial de chat a formato Markdown (`.md`).</li>
                 </ul>
             </li>
-            <li><b>Pestaña de Configuración IA (`Opciones ➔ Configuración`):</b> Nueva pestaña <b>"🤖 IA (Inteligencia Artificial)"</b> para configurar endpoints de LM Studio/Ollama, token/API Key, detector automático de modelos (`🔍 Buscar Modelos`), probador de conexión (`⚡ Probar Conexión`), temperatura, max tokens y prompt del sistema.</li>
+            <li><b>Pestaña de Configuración IA (`Opciones ➔ Configuración`):</b> Nueva pestaña <b>"IA (Inteligencia Artificial)"</b> para configurar endpoints de LM Studio/Ollama, token/API Key, detector automático de modelos (`Buscar Modelos`), probador de conexión (`Probar Conexión`), temperatura, max tokens y prompt del sistema.</li>
             <li><b>Suite IDE de Código Avanzada:</b> Evolución completa del editor de código en Desarrollo y Proyectos con resaltado de sintaxis para 10 lenguajes, plantillas base, panel interactivo de Buscar/Reemplazar (`Ctrl+F` / `Ctrl+H`), comentarios inteligentes, duplicar líneas y barra de estado.</li>
             <li><b>Editor de Dibujo Estilo Paint (`PaintEditorWidget`):</b> Lienzo gráfico interactivo (1280x720) integrado con herramientas de Lápiz, Pincel, Líneas, Cuadros, Elipses, Relleno de Color (Flood Fill), Goma de Borrar, Texto, Grosor de trazo, Muestras de color, Carga e Importación de Fotos y pila completa de Deshacer/Rehacer (`Ctrl+Z`).</li>
             <li><b>Visor de Archivos 3D STL y G-Code (`STL3DViewerWidget`):</b> Visualizador 3D CAD interactivo para archivos `.stl` (Sólido Sombreado y Malla Wireframe) con cámara 360° orbital, cálculo de dimensiones/volumen y visor de trayectorias G-Code (`.gcode` / `.g`) cortado capa por capa mediante slider Z.</li>
             <li><b>Integración de Documentación desde Biblioteca a Proyectos (`LibraryDocViewerWidget`):</b> Vinculación bidireccional entre la Biblioteca y los Proyectos de Desarrollo / Análisis:
                 <ul style='margin-top: 2px;'>
                     <li><b>Asignación desde Biblioteca:</b> Nueva opción <b>"Desarrollo y Proyectos"</b> en la <i>Categoría Destino</i> al subir o editar archivos en la Biblioteca, desplegando el listado dinámico de proyectos activos para marcar mediante casillas.</li>
-                    <li><b>Nuevo Módulo 'Documentación Biblioteca':</b> Herramienta seleccionable en los proyectos para ver todos los manuales, datasheets, imágenes o libros vinculados con botón directo <b>`📂 Abrir Archivo Físico`</b>.</li>
+                    <li><b>Nuevo Módulo 'Documentación Biblioteca':</b> Herramienta seleccionable en los proyectos para ver todos los manuales, datasheets, imágenes o libros vinculados con botón directo <b>`Abrir Archivo Físico`</b>.</li>
                 </ul>
             </li>
             <li><b>Editor de Diagramas Esquemáticos Electrónicos (`SchematicEditorWidget`):</b> Entorno interactivo 2D para captura de esquemas circuitales con rejilla CAD (Snap-to-Grid 10px), biblioteca de símbolos vectoriales IEEE/IEC (Pasivos R/C/L, Diodos, Transistores NPN/PNP, OpAmp, NE555, LM7805, VCC/GND), trazado de cables ortogonales a 90° con puntos de unión junction, etiquetas de red (Net Labels), rotación (tecla `R`), edición rápida de designador/valor, generador de Lista de Materiales (BOM), exportador de Netlist (SPICE/SKiDL) y guardado en JSON / PNG.</li>

@@ -214,6 +214,7 @@ class BibLeftView(QWidget):
             "Información Técnica": "open_folder.svg",
             "Hojas de Seguridad": "safety.svg",
             "Software": "software.svg",
+            "Otros Proyectos": "component.svg",
             "Otros Documentos": "document.svg"
         }
         icon_file = type_icons.get(clean_active, "document.svg")
@@ -256,10 +257,11 @@ class BibLeftView(QWidget):
 
             # Botón Editar
             btn_edit = QPushButton()
-            btn_edit.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'edit.svg'), color_hex="#455A64", size=18))
-            btn_edit.setFixedSize(26, 26)
+            btn_edit.setIcon(get_themed_svg_icon(os.path.join(self.icons_dir, 'edit.svg'), color_hex="#0D47A1", size=16))
+            btn_edit.setFixedSize(28, 26)
+            btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_edit.setToolTip("Editar Información")
-            btn_edit.setStyleSheet("QPushButton { border: none; background: transparent; } QPushButton:hover { background-color: #E0E0E0; border-radius: 3px; }")
+            btn_edit.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
             btn_edit.clicked.connect(lambda checked=False, it=item: self.edit_item_requested.emit(it))
             c_layout.addWidget(btn_edit)
 
@@ -737,6 +739,7 @@ class BibliotecaSidebar(QWidget):
             ("Información Técnica", " Información Técnica", "open_folder.svg"),
             ("Hojas de Seguridad", " Hojas de Seguridad", "safety.svg"),
             ("Software", " Software / Firmware / Drivers", "software.svg"),
+            ("Otros Proyectos", " Otros Proyectos", "component.svg"),
             ("Otros Documentos", " Otros Documentos", "document.svg")
         ]
         for i, (tid, tname, ticon) in enumerate(t_list):
@@ -860,7 +863,7 @@ class BibliotecaPlugin(PluginBase):
         """Garantiza la creación física de las subcarpetas dentro de <agenda_path>/biblioteca/."""
         if not self.agenda_path: return
         bib_dir = os.path.join(self.agenda_path, 'biblioteca')
-        subfolders = ['doki', 'Manuales', 'Datasheets', 'Libros', 'Revistas', 'Informacion_Tecnica', 'Hojas_de_Seguridad', 'Imagenes', 'Software', 'Documentacion', 'Otros_Documentos', 'Articulos']
+        subfolders = ['doki', 'Manuales', 'Datasheets', 'Libros', 'Revistas', 'Informacion_Tecnica', 'Hojas_de_Seguridad', 'Imagenes', 'Software', 'Documentacion', 'Otros_Proyectos', 'Otros_Documentos', 'Articulos']
         for sf in subfolders:
             os.makedirs(os.path.join(bib_dir, sf), exist_ok=True)
         os.makedirs(os.path.join(bib_dir, 'doki', 'exports'), exist_ok=True)
@@ -1082,6 +1085,7 @@ class BibliotecaPlugin(PluginBase):
                     "Firmware": ("Software", "fw"),
                     "Drivers": ("Software", "drv"),
                     "Documentación": ("Documentacion", "doc"),
+                    "Otros Proyectos": ("Otros_Proyectos", "proj"),
                     "Otros Documentos": ("Otros_Documentos", "oth")
                 }
                 subfolder, prefix = type_map.get(clean_item_t, ("Otros_Documentos", "oth"))
@@ -1138,6 +1142,7 @@ class BibliotecaPlugin(PluginBase):
                         "Firmware": ("Software", "fw"),
                         "Drivers": ("Software", "drv"),
                         "Documentación": ("Documentacion", "doc"),
+                        "Otros Proyectos": ("Otros_Proyectos", "proj"),
                         "Otros Documentos": ("Otros_Documentos", "oth")
                     }
                     subfolder, prefix = type_map.get(clean_item_t, ("Otros_Documentos", "oth"))

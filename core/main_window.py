@@ -47,6 +47,11 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         self._connect_signals()
         self._update_connectivity_status()
+        try:
+            from core.connectivity import init_cloud_auto_sync
+            init_cloud_auto_sync(self)
+        except Exception:
+            pass
 
         # Inicialización
         self.plugin_manager.discover_and_load()

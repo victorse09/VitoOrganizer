@@ -47,7 +47,7 @@ Description: Vito Organizer v$VERSION
 EOF
 
 # Copiar archivos del proyecto al destino /usr/share/vitoorganizer
-cp -r config core data graphics plugins resources tools main.py "$DEB_ROOT/usr/share/vitoorganizer/"
+cp -r config core data docs graphics plugins resources tools main.py "$DEB_ROOT/usr/share/vitoorganizer/"
 
 # Crear ejecutable autocontenido en /usr/bin/vitoorganizer
 cat <<EOF > "$DEB_ROOT/usr/bin/vitoorganizer"
@@ -117,7 +117,7 @@ cat <<EOF > "$FLATPAK_DIR/$FLATPAK_ID.json"
       "name": "pyqt6-deps",
       "buildsystem": "simple",
       "build-commands": [
-        "python3 -m pip install --prefix=/app PyQt6 PyQt6-sip fpdf2 PyMuPDF Pillow"
+        "python3 -m pip install --prefix=/app PyQt6 PyQt6-sip fpdf2 PyMuPDF Pillow markdown requests"
       ]
     },
     {
@@ -125,7 +125,7 @@ cat <<EOF > "$FLATPAK_DIR/$FLATPAK_ID.json"
       "buildsystem": "simple",
       "build-commands": [
         "mkdir -p /app/share/vitoorganizer /app/bin /app/share/applications /app/share/icons/hicolor/scalable/apps",
-        "cp -r config core data graphics plugins resources tools main.py /app/share/vitoorganizer/",
+        "cp -r config core data docs graphics plugins resources tools main.py /app/share/vitoorganizer/",
         "echo '#!/bin/sh' > /app/bin/vitoorganizer",
         "echo 'export PYTHONPATH=\"/app/share/vitoorganizer:/app/lib/python3.13/site-packages:\\\$PYTHONPATH\"' >> /app/bin/vitoorganizer",
         "echo 'cd /app/share/vitoorganizer && exec python3 main.py \"\\\$@\"' >> /app/bin/vitoorganizer",

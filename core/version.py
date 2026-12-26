@@ -1,3 +1,3 @@
-APP_VERSION = "2.14"
+APP_VERSION = "2.15"
 APP_NAME = "Vito Organizer"
 

@@ -21,6 +21,7 @@ from plugins.retro.dialogs import (
     RetroSettingsDialog, RetroDocumentDialog, RetroRomDialog
 )
 from plugins.laboratorio.dialogs import ProjectDialog, ProjectCalculationDialog
+from plugins.laboratorio.plugin import get_themed_svg_icon
 from plugins.retro.retro_editors import (
     CodeEditorWidget, MindMapEditorWidget, FlowchartEditorWidget,
     PaintEditorWidget, STL3DViewerWidget, GerberKiCadViewerWidget,
@@ -416,10 +417,12 @@ class RetroLeftView(QWidget):
                 lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 c_layout.addWidget(lbl, 1)
 
-                btn_edit = QPushButton("Editar")
-                btn_edit.setIcon(QIcon(os.path.join(icons_dir, 'pencil.svg')))
-                btn_edit.setFixedSize(65, 26)
-                btn_edit.setStyleSheet("border: 1px solid #CCC; background: #F0F0F0; border-radius: 4px; font-size: 11px; font-weight: bold; color: #333;")
+                btn_edit = QPushButton()
+                btn_edit.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'edit.svg'), color_hex="#0D47A1", size=16))
+                btn_edit.setFixedSize(28, 26)
+                btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_edit.setToolTip("Editar")
+                btn_edit.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
                 btn_edit.clicked.connect(lambda checked, it=item: self.edit_item_requested.emit(it, self.module_type))
                 c_layout.addWidget(btn_edit)
 

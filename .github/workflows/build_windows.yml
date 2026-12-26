@@ -28,9 +28,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install PyQt6 fpdf2 pymupdf requests pillow markdown pyinstaller
 
-      - name: Build Executable with PyInstaller
+      - name: Build Executable with PyInstaller (Directory + OneFile)
         shell: pwsh
         run: |
+          $ver = (Select-String -Path "core/version.py" -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          echo "APP_VER=$ver" >> $env:GITHUB_ENV
           pyinstaller --noconfirm --windowed --name "VitoOrganizer" `
             --add-data "config;config" `
             --add-data "core;core" `
@@ -45,6 +47,29 @@ jobs:
             --hidden-import "fitz" `
             --hidden-import "fpdf" `
             main.py
+          pyinstaller --noconfirm --onefile --windowed --name "VitoOrganizer_v${ver}_Windows_x64" `
+            --add-data "config;config" `
+            --add-data "core;core" `
+            --add-data "data;data" `
+            --add-data "docs;docs" `
+            --add-data "graphics;graphics" `
+            --add-data "plugins;plugins" `
+            --add-data "resources;resources" `
+            --add-data "tools;tools" `
+            --hidden-import "PyQt6.QtSvg" `
+            --hidden-import "PyQt6.QtPrintSupport" `
+            --hidden-import "fitz" `
+            --hidden-import "fpdf" `
+            main.py
+
+      - name: Build Windows Installer & Updater (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y
+          }
+          & $iscc "/DMyAppVersion=$env:APP_VER" "packaging\windows\VitoOrganizer.iss"
 
       - name: Create Portable Zip Package
         shell: pwsh
@@ -61,10 +86,15 @@ jobs:
           generate_release_notes: true
           files: |
             dist/VitoOrganizer_Windows_x64.zip
+            dist/VitoOrganizer_v${{ env.APP_VER }}_Windows_x64.exe
+            dist/VitoOrganizer_Setup_v${{ env.APP_VER }}_Windows_x64.exe
 
       - name: Upload Artifact (Workflow Run)
         uses: actions/upload-artifact@v4
         with:
           name: VitoOrganizer_Windows_x64
-          path: dist/VitoOrganizer_Windows_x64.zip
+          path: |
+            dist/VitoOrganizer_Windows_x64.zip
+            dist/VitoOrganizer_v${{ env.APP_VER }}_Windows_x64.exe
+            dist/VitoOrganizer_Setup_v${{ env.APP_VER }}_Windows_x64.exe
           retention-days: 14

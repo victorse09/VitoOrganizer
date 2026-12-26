@@ -483,23 +483,32 @@ def generate_component_pdf(filepath: str, component: dict, options: dict, serial
     except Exception:
         currency = 'CLP'
 
-    stock = component.get('stock_quantity', 0)
+    stock_main = component.get('stock_quantity', 0)
+    extra_storages = [s for s in component.get('extra_storages', []) if isinstance(s, dict)]
+    extra_stock = sum(max(0, int(s.get('quantity', 0))) for s in extra_storages)
+    total_stock = stock_main + extra_stock
     cost = component.get('cost_value', 0.0)
-    total_val = stock * cost
+    total_val = total_stock * cost
     tested_str = "Testeado Operativo" if component.get('tested', True) else "No Testeado"
+    main_tested_txt = "Si" if component.get('tested', True) else "No"
+    main_cond = str(component.get('condition', 'Nuevo (Sin uso)'))
+    main_loc = str(component.get('storage_location') or 'Sin definir')
 
     details = [
         ("Nombre / Identificador:", name),
         ("Tipo de Componente:", str(component.get('type', 'N/A'))),
         ("Categoría / Encapsulado:", str(component.get('category', 'N/A'))),
-        ("Lugar de Almacenado:", str(component.get('storage_location', 'N/A'))),
-        ("Cantidad en Stock:", f"{stock} unidades"),
+    ]
+    if not extra_storages:
+        details.append(("Almacenamiento:", f"{main_loc} - {stock_main} uds. ({main_cond}, Testeado: {main_tested_txt})"))
+    details.extend([
+        ("Cantidad Total en Stock:", f"{total_stock} unidades"),
         ("Stock Mínimo:", f"{component.get('min_stock_quantity', 0)} unidades"),
         ("Costo Unitario:", f"{cost:.2f} {currency}"),
         ("Valor Total en Stock:", f"{total_val:.2f} {currency}"),
         ("Estado de Prueba:", tested_str),
-        ("Condición Física:", str(component.get('condition', 'N/A')))
-    ]
+        ("Condición Física:", main_cond)
+    ])
 
     y_start_details = pdf.get_y()
     val_w = (pdf.w - 30 - img_w - 55) if has_img else (pdf.w - 30 - 55)
@@ -520,7 +529,7 @@ def generate_component_pdf(filepath: str, component: dict, options: dict, serial
         else:
             pdf.set_text_color(60, 60, 60)
 
-        pdf.cell(val_w, 6, str(val), ln=1)
+        pdf.cell(val_w, 6, clean_pdf_text(str(val)), ln=1)
 
     y_after_details = pdf.get_y()
 
@@ -533,6 +542,87 @@ def generate_component_pdf(filepath: str, component: dict, options: dict, serial
 
     pdf.set_y(max(y_after_details, y_start_details + 55))
     pdf.ln(4)
+
+    # Tabla unificada de Almacenamientos (cuando hay más de una ubicación)
+    if extra_storages:
+        if pdf.get_y() > (pdf.h - 45):
+            pdf.add_page()
+        pdf.set_font('helvetica', 'B', 11)
+        pdf.set_text_color(21, 101, 192)
+        pdf.cell(0, 7, "Lugares de Almacenamiento y Stock:", ln=1)
+        st_widths = [50, pdf.w - 30 - 50 - 28 - 25, 28, 25]
+        pdf.set_fill_color(34, 36, 54)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font('helvetica', 'B', 8.5)
+        pdf.cell(st_widths[0], 6.5, "Etiqueta / Condicion", border=1, fill=True, align='C')
+        pdf.cell(st_widths[1], 6.5, "Ubicacion", border=1, fill=True, align='C')
+        pdf.cell(st_widths[2], 6.5, "Cantidad", border=1, fill=True, align='C')
+        pdf.cell(st_widths[3], 6.5, "Testeado", border=1, fill=True, align='C', ln=1)
+        pdf.set_font('helvetica', '', 8.5)
+        all_st_rows = [
+            {'label': main_cond, 'location': main_loc, 'quantity': stock_main, 'tested': component.get('tested', True)}
+        ] + extra_storages
+        for idx_s, st in enumerate(all_st_rows):
+            bg = 255 if idx_s % 2 == 0 else 245
+            pdf.set_fill_color(bg, bg, bg)
+            pdf.set_text_color(50, 50, 50)
+            lbl_s = clean_pdf_text(st.get('label', 'Almacenamiento'))
+            loc_s = clean_pdf_text(st.get('location', 'Sin ubicacion'))
+            qty_s = max(0, int(st.get('quantity', 0)))
+            tst_s = "Si" if st.get('tested', True) else "No"
+            pdf.cell(st_widths[0], 6, lbl_s[:28], border=1, fill=True)
+            pdf.cell(st_widths[1], 6, loc_s[:42], border=1, fill=True)
+            pdf.cell(st_widths[2], 6, f"{qty_s} uds.", border=1, fill=True, align='C')
+            pdf.cell(st_widths[3], 6, tst_s, border=1, fill=True, align='C', ln=1)
+        pdf.ln(4)
+
+    # Diagrama de Pinout del componente (si existe y está habilitado)
+    if options.get('include_pinout', True) and component.get('pinout_image'):
+        pinout_rel = str(component.get('pinout_image') or '').strip()
+        full_pinout = ""
+        if pinout_rel:
+            cand = os.path.join(agenda_path, pinout_rel) if agenda_path and not os.path.isabs(pinout_rel) else pinout_rel
+            if os.path.isfile(cand):
+                full_pinout = cand
+            elif os.path.isfile(pinout_rel):
+                full_pinout = pinout_rel
+            elif agenda_path:
+                try:
+                    from plugins.laboratorio.dialogs import get_component_dir
+                    alt_p = os.path.join(get_component_dir(agenda_path, component), os.path.basename(pinout_rel))
+                    if os.path.isfile(alt_p):
+                        full_pinout = alt_p
+                except Exception:
+                    pass
+        if full_pinout:
+            safe_pinout = full_pinout
+            tmp_pinout = None
+            try:
+                if full_pinout.lower().endswith(('.avif', '.webp', '.svg')):
+                    pix = load_image_pixmap(full_pinout)
+                    if not pix.isNull():
+                        tmp_f = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
+                        safe_pinout = tmp_f.name
+                        tmp_pinout = safe_pinout
+                        tmp_f.close()
+                        pix.save(safe_pinout, "PNG")
+                if pdf.get_y() > (pdf.h - 90):
+                    pdf.add_page()
+                pdf.set_font('helvetica', 'B', 12)
+                pdf.set_text_color(255, 87, 34)
+                pdf.cell(0, 7, "Diagrama de Pinout", ln=1, border='B')
+                pdf.ln(3)
+                max_pw = min(130, pdf.w - 40)
+                pdf.image(safe_pinout, x=(pdf.w - max_pw) / 2, w=max_pw)
+                pdf.ln(5)
+            except Exception as e:
+                print(f"Error insertando pinout en PDF: {e}")
+            finally:
+                if tmp_pinout and os.path.exists(tmp_pinout):
+                    try:
+                        os.unlink(tmp_pinout)
+                    except Exception:
+                        pass
 
     # Documentación asociada en Biblioteca
     assigned_docs = get_component_datasheets_and_docs(component, agenda_path)
@@ -610,12 +700,217 @@ def generate_component_pdf(filepath: str, component: dict, options: dict, serial
             pdf.set_fill_color(255, 255, 255)
             pdf.set_text_color(120, 120, 120)
             pdf.cell(sum(col_widths), 7, "Sin movimientos de stock registrados para este componente.", border=1, fill=True, align='C', ln=1)
+        pdf.ln(4)
 
-    # Anexar páginas del Datasheet (si se marcó la opción)
-    include_ds = options.get('include_datasheet', False)
-    ds_path = options.get('datasheet_path')
+    # Pruebas, Procedimientos, Medidores y Resultados de Medición (si se solicitaron)
+    if options.get('include_tests', False):
+        sel_items = options.get('selected_test_items')
+        if sel_items is None:
+            sel_items = [t for t in component.get('test_items', []) if isinstance(t, dict)]
+        sel_results = options.get('selected_test_results')
+        if sel_results is None:
+            sel_results = [r for r in component.get('test_results', []) if isinstance(r, dict)]
 
-    if include_ds and ds_path and os.path.isfile(ds_path) and ds_path.lower().endswith('.pdf'):
+        if sel_items or sel_results:
+            if pdf.get_y() > (pdf.h - 60):
+                pdf.add_page()
+            pdf.set_font('helvetica', 'B', 13)
+            pdf.set_text_color(255, 87, 34)
+            pdf.cell(0, 8, "Procedimientos, Medidores y Pruebas de Medicion", ln=1, border='B')
+            pdf.ln(3)
+
+            tests_dir = ""
+            if agenda_path:
+                try:
+                    from plugins.laboratorio.dialogs import get_component_dir
+                    cdir = get_component_dir(agenda_path, component)
+                    if cdir:
+                        tests_dir = os.path.join(cdir, "tests")
+                except Exception:
+                    tests_dir = ""
+
+            for ti in sel_items:
+                if pdf.get_y() > (pdf.h - 40):
+                    pdf.add_page()
+                ti_id = str(ti.get('id', ''))
+                ti_name = clean_pdf_text(ti.get('name', 'Elemento de Prueba'))
+                ti_type = clean_pdf_text(ti.get('type', ''))
+                ti_eq = clean_pdf_text(ti.get('equipment_name', ''))
+
+                pdf.set_font('helvetica', 'B', 10.5)
+                pdf.set_text_color(21, 101, 192)
+                pdf.cell(0, 6.5, f"{ti_name} ({ti_type})", ln=1)
+                if ti_eq:
+                    pdf.set_font('helvetica', 'I', 8.5)
+                    pdf.set_text_color(80, 80, 80)
+                    pdf.cell(0, 5, f"Equipo / Medidor: {ti_eq}", ln=1)
+
+                if ti.get('type') == 'Procedimiento y Texto' and tests_dir and ti_id:
+                    proc_dir = os.path.join(tests_dir, ti_id)
+                    md_p = os.path.join(proc_dir, "content.md")
+                    html_p = os.path.join(proc_dir, "content.html")
+                    plain_txt = ""
+                    if os.path.isfile(md_p):
+                        try:
+                            with open(md_p, "r", encoding="utf-8") as fh:
+                                plain_txt = fh.read().strip()
+                        except Exception:
+                            plain_txt = ""
+                    if not plain_txt and os.path.isfile(html_p):
+                        try:
+                            with open(html_p, "r", encoding="utf-8") as fh:
+                                html_raw = fh.read()
+                            try:
+                                from PyQt6.QtGui import QTextDocument
+                                doc_q = QTextDocument()
+                                doc_q.setHtml(html_raw)
+                                plain_txt = doc_q.toPlainText().strip()
+                            except Exception:
+                                plain_txt = re.sub(r'<[^>]+>', ' ', html_raw).strip()
+                        except Exception:
+                            plain_txt = ""
+                    if plain_txt:
+                        pdf.set_font('helvetica', '', 9.5)
+                        pdf.set_text_color(50, 50, 50)
+                        pdf.multi_cell(0, 5.2, clean_pdf_text(plain_txt))
+                    else:
+                        pdf.set_font('helvetica', 'I', 8.5)
+                        pdf.set_text_color(120, 120, 120)
+                        pdf.cell(0, 5, "(Procedimiento sin contenido de texto guardado)", ln=1)
+                    pdf.ln(3)
+
+                elif ti.get('type') in ('Medidor', 'Tabla Laboratorio'):
+                    rows = ti.get('table_rows', [])
+                    if not rows and tests_dir and ti_id:
+                        json_p = os.path.join(tests_dir, f"{ti_id}.json")
+                        if os.path.isfile(json_p):
+                            try:
+                                with open(json_p, "r", encoding="utf-8") as fh:
+                                    jdata = json.load(fh)
+                                rows = jdata.get('table_rows', [])
+                            except Exception:
+                                rows = []
+                    if rows:
+                        tw = [pdf.w - 30 - 35 - 30 - 25, 35, 30, 25]
+                        pdf.set_fill_color(34, 36, 54)
+                        pdf.set_text_color(255, 255, 255)
+                        pdf.set_font('helvetica', 'B', 8.5)
+                        pdf.cell(tw[0], 6, "Parametro", border=1, fill=True, align='C')
+                        pdf.cell(tw[1], 6, "Valor Ref.", border=1, fill=True, align='C')
+                        pdf.cell(tw[2], 6, "Tolerancia", border=1, fill=True, align='C')
+                        pdf.cell(tw[3], 6, "Unidad", border=1, fill=True, align='C', ln=1)
+                        pdf.set_font('helvetica', '', 8.5)
+                        for idx_r, row in enumerate(rows):
+                            if pdf.get_y() > (pdf.h - 22):
+                                pdf.add_page()
+                            bg = 255 if idx_r % 2 == 0 else 245
+                            pdf.set_fill_color(bg, bg, bg)
+                            pdf.set_text_color(50, 50, 50)
+                            pdf.cell(tw[0], 5.5, clean_pdf_text(row.get('parameter', ''))[:36], border=1, fill=True)
+                            pdf.cell(tw[1], 5.5, clean_pdf_text(row.get('value', ''))[:18], border=1, fill=True, align='C')
+                            pdf.cell(tw[2], 5.5, clean_pdf_text(row.get('tolerance', ''))[:15], border=1, fill=True, align='C')
+                            pdf.cell(tw[3], 5.5, clean_pdf_text(row.get('unit', ''))[:12], border=1, fill=True, align='C', ln=1)
+                    pdf.ln(3)
+                else:
+                    pdf.ln(2)
+
+            for tr in sel_results:
+                if pdf.get_y() > (pdf.h - 45):
+                    pdf.add_page()
+                passed = bool(tr.get('passed', False))
+                status_txt = clean_pdf_text(tr.get('status_label', 'Pasa' if passed else 'Rechazado')).upper()
+                t_name = clean_pdf_text(tr.get('test_name', 'Prueba'))
+                t_date = clean_pdf_text(tr.get('date', ''))
+                t_type = clean_pdf_text(tr.get('test_type', ''))
+                t_eq = clean_pdf_text(tr.get('equipment_name', ''))
+
+                pdf.set_font('helvetica', 'B', 10)
+                pdf.set_text_color(34, 36, 54)
+                pdf.cell(pdf.w - 65, 6.5, f"{t_name} ({t_date})")
+                pdf.set_font('helvetica', 'B', 9.5)
+                if passed:
+                    pdf.set_text_color(22, 101, 52)
+                else:
+                    pdf.set_text_color(153, 27, 27)
+                pdf.cell(35, 6.5, f"[{status_txt}]", align='R', ln=1)
+
+                sub_line = t_type + (f" - {t_eq}" if t_eq else "")
+                if sub_line:
+                    pdf.set_font('helvetica', 'I', 8.5)
+                    pdf.set_text_color(90, 90, 90)
+                    pdf.cell(0, 5, sub_line, ln=1)
+
+                meas = [m for m in tr.get('measurements', []) if isinstance(m, dict)]
+                if meas:
+                    m_w = [pdf.w - 30 - 30 - 30 - 25 - 22, 30, 30, 25, 22]
+                    pdf.set_fill_color(34, 36, 54)
+                    pdf.set_text_color(255, 255, 255)
+                    pdf.set_font('helvetica', 'B', 8.5)
+                    pdf.cell(m_w[0], 6, "Parametro", border=1, fill=True, align='C')
+                    pdf.cell(m_w[1], 6, "Medido", border=1, fill=True, align='C')
+                    pdf.cell(m_w[2], 6, "Referencia", border=1, fill=True, align='C')
+                    pdf.cell(m_w[3], 6, "Tolerancia", border=1, fill=True, align='C')
+                    pdf.cell(m_w[4], 6, "Unidad", border=1, fill=True, align='C', ln=1)
+                    pdf.set_font('helvetica', '', 8.5)
+                    for idx_m, m in enumerate(meas):
+                        if pdf.get_y() > (pdf.h - 22):
+                            pdf.add_page()
+                        bg = 255 if idx_m % 2 == 0 else 245
+                        pdf.set_fill_color(bg, bg, bg)
+                        pdf.set_text_color(50, 50, 50)
+                        pdf.cell(m_w[0], 5.5, clean_pdf_text(m.get('parameter', ''))[:32], border=1, fill=True)
+                        pdf.cell(m_w[1], 5.5, clean_pdf_text(m.get('measured', ''))[:16], border=1, fill=True, align='C')
+                        pdf.cell(m_w[2], 5.5, clean_pdf_text(m.get('reference', ''))[:16], border=1, fill=True, align='C')
+                        pdf.cell(m_w[3], 5.5, clean_pdf_text(m.get('tolerance', ''))[:14], border=1, fill=True, align='C')
+                        pdf.cell(m_w[4], 5.5, clean_pdf_text(m.get('unit', ''))[:12], border=1, fill=True, align='C', ln=1)
+                notes_t = clean_pdf_text(tr.get('notes', ''))
+                if notes_t:
+                    pdf.set_font('helvetica', '', 8.5)
+                    pdf.set_text_color(70, 70, 70)
+                    pdf.multi_cell(0, 5, f"Notas: {notes_t}")
+                pdf.ln(3)
+
+    # Documentos anexos de tipo imagen (se insertan como páginas anexas en el PDF)
+    attached_docs = list(options.get('attached_docs') or [])
+    if not attached_docs and options.get('include_datasheet') and options.get('datasheet_path'):
+        attached_docs = [("Datasheet", options.get('datasheet_path'))]
+
+    img_exts = ('.png', '.jpg', '.jpeg', '.bmp', '.webp', '.svg', '.avif')
+    pdf_attachments = []
+    for doc_label, doc_p in attached_docs:
+        if not doc_p or not os.path.isfile(doc_p):
+            continue
+        if doc_p.lower().endswith('.pdf'):
+            pdf_attachments.append(doc_p)
+        elif doc_p.lower().endswith(img_exts):
+            tmp_att = None
+            safe_att = doc_p
+            try:
+                if doc_p.lower().endswith(('.avif', '.webp', '.svg')):
+                    pix = load_image_pixmap(doc_p)
+                    if not pix.isNull():
+                        tf = tempfile.NamedTemporaryFile(suffix='.png', delete=False)
+                        safe_att = tf.name
+                        tmp_att = safe_att
+                        tf.close()
+                        pix.save(safe_att, "PNG")
+                pdf.add_page()
+                pdf.set_font('helvetica', 'B', 12)
+                pdf.set_text_color(255, 87, 34)
+                pdf.cell(0, 8, clean_pdf_text(f"Documento Anexo: {doc_label}"), ln=1, border='B')
+                pdf.ln(4)
+                pdf.image(safe_att, x=15, w=pdf.w - 30)
+            except Exception as e:
+                print(f"Error insertando imagen anexa en PDF: {e}")
+            finally:
+                if tmp_att and os.path.exists(tmp_att):
+                    try:
+                        os.unlink(tmp_att)
+                    except Exception:
+                        pass
+
+    # Anexar páginas de los documentos PDF seleccionados
+    if options.get('include_datasheet', False) and pdf_attachments:
         import fitz
 
         tmp_fd, tmp_comp_path = tempfile.mkstemp(suffix='.pdf')
@@ -624,19 +919,22 @@ def generate_component_pdf(filepath: str, component: dict, options: dict, serial
         try:
             pdf.output(tmp_comp_path)
             doc_comp = fitz.open(tmp_comp_path)
-            doc_ds = fitz.open(ds_path)
-
             num_pages = options.get('datasheet_pages', 1)
-            if num_pages == 'all' or num_pages == -1:
-                doc_comp.insert_pdf(doc_ds)
-            else:
-                max_page_idx = min(len(doc_ds) - 1, int(num_pages) - 1)
-                if max_page_idx >= 0:
-                    doc_comp.insert_pdf(doc_ds, from_page=0, to_page=max_page_idx)
+
+            for ds_path in pdf_attachments:
+                doc_ds = fitz.open(ds_path)
+                try:
+                    if num_pages == 'all' or num_pages == -1:
+                        doc_comp.insert_pdf(doc_ds)
+                    else:
+                        max_page_idx = min(len(doc_ds) - 1, int(num_pages) - 1)
+                        if max_page_idx >= 0:
+                            doc_comp.insert_pdf(doc_ds, from_page=0, to_page=max_page_idx)
+                finally:
+                    doc_ds.close()
 
             doc_comp.save(filepath)
             doc_comp.close()
-            doc_ds.close()
         finally:
             if os.path.exists(tmp_comp_path):
                 try:

@@ -25,7 +25,7 @@ from plugins.laboratorio.dialogs import (
     CheckListEventDialog, CheckListViewDialog, AnalysisDialog, CalculationDialog,
     ProjectDialog, ProjectCalculationDialog, ComponentPDFExportDialog,
     InstrumentPDFExportDialog, ToolPDFExportDialog, PinoutViewerDialog,
-    get_component_dir
+    get_component_dir, get_extra_storages_stock, get_total_component_stock
 )
 from plugins.laboratorio.pdf_export import (
     generate_component_pdf, get_component_datasheets_and_docs,
@@ -40,6 +40,10 @@ from plugins.laboratorio.project_editors import (
 )
 from plugins.laboratorio.instrument_records import (
     InstrumentNavSidebar, InstrumentRecordsContainer, get_instrument_dir
+)
+from tools.component_testing import (
+    ComponentTestsRightWidget, ComponentProcedureWidget,
+    ParameterTableEditorWidget, TestExecutionWidget, TestResultDetailWidget
 )
 
 
@@ -127,7 +131,8 @@ DEFAULT_LISTS = {
     'component_conditions': [
         "Nuevo (Sin uso)", 
         "Reciclado / Desoldado", 
-        "Usado (Buen estado)"
+        "Usado (Buen estado)",
+        "Fake"
     ],
     'tool_types': [
         "Destornilladores / Puntas", 
@@ -232,6 +237,7 @@ class LabLeftView(QWidget):
     item_selected = pyqtSignal(dict, str) # (item, module_type)
     edit_item_requested = pyqtSignal(dict, str)
     pagination_changed = pyqtSignal(int, int) # (current_page, total_pages)
+    component_tests_back_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -240,6 +246,7 @@ class LabLeftView(QWidget):
         self.items = []
         self.module_type = 'components' # 'components', 'instruments', 'tools'
         self.search_query = ''
+        self.type_filter = ''
         self._setup_ui()
 
     def _setup_ui(self):
@@ -250,14 +257,33 @@ class LabLeftView(QWidget):
         # Cabecera 3D
         self.hdr_frame = QFrame()
         self.hdr_frame.setFixedHeight(34)
-        self.hdr_frame.setStyleSheet("background-color: #FFFFFF; border: 1px solid #A0A0A0;")
+        self.hdr_frame.setStyleSheet(
+            "QFrame { background-color: #FFFFFF; border: 1px solid #A0A0A0; } "
+            "QToolTip { background-color: #1E1E2E; color: #CDD6F4; border: 1px solid #45475A; padding: 4px 8px; border-radius: 4px; font-size: 11px; }"
+        )
         hdr_layout = QHBoxLayout(self.hdr_frame)
         hdr_layout.setContentsMargins(10, 0, 10, 0)
         
         icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
+        self._icons_dir = icons_dir
         self.lbl_hdr_title = QLabel("Inventario de Componentes Electrónicos")
         self.lbl_hdr_title.setStyleSheet("font-weight: bold; font-size: 13px; color: #8B0000; border: none; background: transparent;")
-        hdr_layout.addWidget(self.lbl_hdr_title)
+        hdr_layout.addWidget(self.lbl_hdr_title, 1)
+
+        self.btn_filter_type = QPushButton()
+        self.btn_filter_type.setFixedSize(28, 26)
+        self.btn_filter_type.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_filter_type.clicked.connect(self._on_filter_type_clicked)
+        self._update_filter_btn_style()
+        hdr_layout.addWidget(self.btn_filter_type)
+
+        self.btn_back_tests = QPushButton(" Volver")
+        self.btn_back_tests.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'left.svg'), color_hex="#FFFFFF", size=14))
+        self.btn_back_tests.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_back_tests.setStyleSheet("QPushButton { background-color: #45475A; color: #FFFFFF; font-weight: bold; padding: 4px 10px; border-radius: 4px; font-size: 11px; } QPushButton:hover { background-color: #585B70; }")
+        self.btn_back_tests.clicked.connect(self.component_tests_back_requested.emit)
+        self.btn_back_tests.setVisible(False)
+        hdr_layout.addWidget(self.btn_back_tests)
         layout.addWidget(self.hdr_frame)
 
         self.stack = QStackedWidget()
@@ -297,20 +323,114 @@ class LabLeftView(QWidget):
         # 2. Instrument Nav container (Modo Registros)
         self.instrument_nav = InstrumentNavSidebar()
         self.stack.addWidget(self.instrument_nav)
+
+        # 3. Ficha de Componente trasladada (Modo Pruebas de Componente)
+        self.comp_sheet_scroll = QScrollArea()
+        self.comp_sheet_scroll.setWidgetResizable(True)
+        self.comp_sheet_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.comp_sheet_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        comp_sheet_w = QWidget()
+        comp_sheet_w.setStyleSheet("background: transparent;")
+        cs_lay = QVBoxLayout(comp_sheet_w)
+        cs_lay.setContentsMargins(0, 0, 0, 0)
+        cs_lay.setSpacing(8)
+        self.comp_sheet_card = QFrame()
+        self.comp_sheet_card.setStyleSheet("QFrame { background-color: rgba(255,255,255,0.88); border: 1px solid #D0C070; border-radius: 6px; padding: 10px; }")
+        csc_lay = QVBoxLayout(self.comp_sheet_card)
+        self.comp_sheet_img = QLabel()
+        self.comp_sheet_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.comp_sheet_img.setMaximumHeight(160)
+        self.comp_sheet_img.setStyleSheet("border: 1px solid #DDD; background: #FAFAFA; border-radius: 4px;")
+        csc_lay.addWidget(self.comp_sheet_img)
+        self.comp_sheet_lbl = QLabel()
+        self.comp_sheet_lbl.setWordWrap(True)
+        self.comp_sheet_lbl.setStyleSheet("border: none; background: transparent; color: #111111; font-size: 13px;")
+        csc_lay.addWidget(self.comp_sheet_lbl)
+        cs_lay.addWidget(self.comp_sheet_card)
+        cs_lay.addStretch()
+        self.comp_sheet_scroll.setWidget(comp_sheet_w)
+        self.stack.addWidget(self.comp_sheet_scroll)
         
         layout.addWidget(self.stack, 1)
 
+    def show_component_sheet(self, component: dict, detail_html: str, pixmap=None):
+        self.lbl_hdr_title.setText(f"Ficha de Componente: {component.get('name', '')}")
+        self.btn_back_tests.setVisible(True)
+        if pixmap and not pixmap.isNull():
+            self.comp_sheet_img.setPixmap(pixmap.scaled(220, 150, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            self.comp_sheet_img.setVisible(True)
+        else:
+            self.comp_sheet_img.clear()
+            self.comp_sheet_img.setVisible(False)
+        self.comp_sheet_lbl.setText(detail_html)
+        self.stack.setCurrentIndex(3)
+
+    def hide_component_sheet(self):
+        self.btn_back_tests.setVisible(False)
+        if self.stack.currentIndex() == 3:
+            self.stack.setCurrentIndex(0)
+            if hasattr(self, 'items_per_page'):
+                self._refresh()
+
     def set_data(self, items: list, module_type: str = 'components', search_query: str = '', page: int = 1, sort_order: str = 'alpha_asc'):
+        if module_type != self.module_type:
+            self.type_filter = ''
         self.items = items
         self.module_type = module_type
         self.search_query = search_query.lower().strip()
         self.page = page
         self.sort_order = sort_order
+        if hasattr(self, 'btn_filter_type'):
+            self.btn_filter_type.setVisible(module_type == 'components')
+            self._update_filter_btn_style()
         
         if not hasattr(self, 'items_per_page'):
             self.items_per_page = 7
             
         self._refresh()
+
+    def _update_filter_btn_style(self):
+        if not hasattr(self, 'btn_filter_type'):
+            return
+        icon_path = os.path.join(self._icons_dir, 'filter.svg')
+        if self.type_filter:
+            self.btn_filter_type.setIcon(get_themed_svg_icon(icon_path, color_hex="#FFFFFF", size=16))
+            self.btn_filter_type.setStyleSheet("QPushButton { border: 1px solid #0D47A1; background: #1976D2; color: #FFFFFF; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #1565C0; }")
+            self.btn_filter_type.setToolTip(f"Filtro activo: {self.type_filter} (Clic para quitar)")
+        else:
+            self.btn_filter_type.setIcon(get_themed_svg_icon(icon_path, color_hex="#0D47A1", size=16))
+            self.btn_filter_type.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
+            self.btn_filter_type.setToolTip("Filtrar componentes por tipo")
+
+    def _on_filter_type_clicked(self):
+        if self.type_filter:
+            self.type_filter = ''
+            self.page = 1
+            self._update_filter_btn_style()
+            self._refresh()
+            self.pagination_changed.emit(self.page, self.get_total_pages())
+            return
+
+        tipos = sorted({(it.get('type', '') or '').strip() or '(Sin tipo)' for it in self.items})
+        if not tipos:
+            return
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu { background-color: #1E1E2E; color: #CDD6F4; border: 1px solid #45475A; border-radius: 6px; padding: 4px; } "
+            "QMenu::item { padding: 6px 14px; border-radius: 4px; } "
+            "QMenu::item:selected { background-color: #313244; color: #FFFFFF; }"
+        )
+        for t in tipos:
+            act = menu.addAction(t)
+            act.triggered.connect(lambda checked=False, val=t: self._apply_type_filter(val))
+        menu.exec(self.btn_filter_type.mapToGlobal(self.btn_filter_type.rect().bottomLeft()))
+
+    def _apply_type_filter(self, tipo: str):
+        self.type_filter = tipo
+        self.page = 1
+        self._update_filter_btn_style()
+        self._refresh()
+        self.pagination_changed.emit(self.page, self.get_total_pages())
 
     def get_total_pages(self) -> int:
         return getattr(self, 'total_pages', 1)
@@ -354,14 +474,28 @@ class LabLeftView(QWidget):
             'analysis': 'Gestor de Análisis y Pruebas',
             'projects': 'Gestor de Desarrollo y Proyectos'
         }
-        self.lbl_hdr_title.setText(titles.get(self.module_type, 'Inventario'))
+        title_txt = titles.get(self.module_type, 'Inventario')
+        if self.module_type == 'components' and self.type_filter:
+            title_txt = f"{title_txt} — {self.type_filter}"
+        self.lbl_hdr_title.setText(title_txt)
 
         filtered = []
         for it in self.items:
+            if self.module_type == 'components' and self.type_filter:
+                it_type = (it.get('type', '') or '').strip() or '(Sin tipo)'
+                if it_type != self.type_filter:
+                    continue
             if self.search_query:
                 name_match = self.search_query in it.get('name', '').lower()
                 cat_match = self.search_query in it.get('category', '').lower() or self.search_query in it.get('type', '').lower()
-                loc_match = self.search_query in it.get('storage_location', '').lower()
+                loc_match = (
+                    self.search_query in it.get('storage_location', '').lower()
+                    or any(
+                        self.search_query in str(s.get('location', '')).lower()
+                        or self.search_query in str(s.get('label', '')).lower()
+                        for s in it.get('extra_storages', []) if isinstance(s, dict)
+                    )
+                )
                 brand_match = self.search_query in it.get('brand', '').lower() or self.search_query in it.get('model', '').lower()
                 origin_match = self.search_query in it.get('origin', '').lower()
                 if not (name_match or cat_match or loc_match or brand_match or origin_match):
@@ -418,7 +552,11 @@ class LabLeftView(QWidget):
 
                 if self.module_type == 'components':
                     tested_str = f"{check_img} Testeado" if item.get('tested', True) else f"{warn_img} No Testeado"
-                    lbl_txt = f"<b>{item.get('name')}</b> ({item.get('type')})<br><span style='color:#555; font-size:11px;'>{loc_img} {item.get('storage_location', 'Sin loc')} | {box_img} Stock: <b>{item.get('stock_quantity', 0)}</b> | {tested_str}</span>"
+                    base_st = item.get('stock_quantity', 0)
+                    extra_st = get_extra_storages_stock(item)
+                    total_st = base_st + extra_st
+                    stock_badge = f"<b>{total_st}</b> ({base_st}+{extra_st})" if extra_st > 0 else f"<b>{total_st}</b>"
+                    lbl_txt = f"<b>{item.get('name')}</b> ({item.get('type')})<br><span style='color:#555; font-size:11px;'>{loc_img} {item.get('storage_location', 'Sin loc')} | {box_img} Stock: {stock_badge} | {tested_str}</span>"
                 elif self.module_type == 'instruments':
                     lbl_txt = f"<b>{item.get('name')}</b> ({item.get('brand')} {item.get('model')})<br><span style='color:#555; font-size:11px;'>Tipo: {item.get('type')} | S/N: {item.get('serial_number', 'N/A')} | Estado: <b>{item.get('status', 'Operativo')}</b></span>"
                 elif self.module_type == 'calibrators':
@@ -442,11 +580,12 @@ class LabLeftView(QWidget):
                 lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 c_layout.addWidget(lbl, 1)
 
-                btn_edit = QPushButton("Editar")
-                btn_edit.setIcon(QIcon(os.path.join(icons_dir, 'pencil.svg')))
-                btn_edit.setFixedSize(65, 26)
+                btn_edit = QPushButton()
+                btn_edit.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'edit.svg'), color_hex="#0D47A1", size=16))
+                btn_edit.setFixedSize(28, 26)
                 btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_edit.setStyleSheet("border: 1px solid #CCC; background: #F0F0F0; border-radius: 4px; font-size: 11px; font-weight: bold; color: #333;")
+                btn_edit.setToolTip("Editar")
+                btn_edit.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
                 btn_edit.clicked.connect(lambda checked, it=item: self.edit_item_requested.emit(it, self.module_type))
                 c_layout.addWidget(btn_edit)
 
@@ -475,6 +614,7 @@ class LabRightView(QWidget):
     open_single_page_requested = pyqtSignal(dict, dict) # calculation, item_analysis
     open_single_page_right_requested = pyqtSignal(dict, str) # item, module_type
     open_instrument_records_requested = pyqtSignal(dict) # item_instrument
+    open_component_tests_requested = pyqtSignal(dict) # item_component
     open_pdf_doc_requested = pyqtSignal(dict, str) # doc_dict, full_path
     item_loaded = pyqtSignal(object, str) # item, module_type
 
@@ -500,7 +640,10 @@ class LabRightView(QWidget):
         # Cabecera 3D
         self.hdr_frame = QFrame()
         self.hdr_frame.setFixedHeight(34)
-        self.hdr_frame.setStyleSheet("background-color: #FFFFFF; border: 1px solid #A0A0A0;")
+        self.hdr_frame.setStyleSheet(
+            "QFrame { background-color: #FFFFFF; border: 1px solid #A0A0A0; } "
+            "QToolTip { background-color: #1E1E2E; color: #CDD6F4; border: 1px solid #45475A; padding: 4px 8px; border-radius: 4px; font-size: 11px; }"
+        )
         hdr_layout = QHBoxLayout(self.hdr_frame)
         hdr_layout.setContentsMargins(10, 0, 10, 0)
         hdr_layout.setSpacing(6)
@@ -539,13 +682,25 @@ class LabRightView(QWidget):
         self.btn_records.setVisible(False)
         hdr_layout.addWidget(self.btn_records)
 
-        self.btn_toggle_view = QPushButton("Movimientos")
-        self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#333333", size=16))
-        self.btn_toggle_view.setToolTip("Ver historial de ingresos y egresos de stock")
-        self.btn_toggle_view.setStyleSheet("QPushButton { border: 1px solid #CCC; background: #F0F0F0; font-weight: bold; color: #333333; padding: 4px 8px; border-radius: 4px; font-size: 11px; } QPushButton:hover { background-color: #E0E0E0; }")
+        self.btn_toggle_view = QPushButton()
+        self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#0D47A1", size=16))
+        self.btn_toggle_view.setFixedSize(28, 26)
+        self.btn_toggle_view.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_view.setToolTip("Ver historial de ingresos y egresos de stock (Movimientos)")
+        self.btn_toggle_view.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
         self.btn_toggle_view.clicked.connect(self._toggle_movements_view)
         self.btn_toggle_view.setVisible(False)
         hdr_layout.addWidget(self.btn_toggle_view)
+
+        self.btn_component_tests = QPushButton()
+        self.btn_component_tests.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'test_probe.svg'), color_hex="#0D47A1", size=16))
+        self.btn_component_tests.setFixedSize(28, 26)
+        self.btn_component_tests.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_component_tests.setToolTip("Pruebas y Testeos de Componente")
+        self.btn_component_tests.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
+        self.btn_component_tests.clicked.connect(self._on_component_tests_clicked)
+        self.btn_component_tests.setVisible(False)
+        hdr_layout.addWidget(self.btn_component_tests)
 
         layout.addWidget(self.hdr_frame)
 
@@ -667,15 +822,21 @@ class LabRightView(QWidget):
         self.bib_files_frame = QFrame()
         self.bib_files_frame.setStyleSheet("QFrame { background-color: rgba(255,255,255,0.85); border: 1px solid #20B2AA; border-radius: 6px; padding: 8px; }")
         bff_layout = QVBoxLayout(self.bib_files_frame)
-        bff_layout.setContentsMargins(6, 6, 6, 6)
+        bff_layout.setContentsMargins(8, 8, 8, 8)
+        bff_layout.setSpacing(6)
+        bff_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         
         lbl_bff_title = QLabel("Archivos de Biblioteca Asignados:")
-        lbl_bff_title.setStyleSheet("font-weight: bold; color: #008B8B; font-size: 12px; border: none; background: transparent;")
+        lbl_bff_title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        lbl_bff_title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        lbl_bff_title.setStyleSheet("font-weight: bold; color: #008B8B; font-size: 12px; border: none; background: transparent; padding: 0px;")
         bff_layout.addWidget(lbl_bff_title)
 
         self.bib_files_layout = QVBoxLayout()
         self.bib_files_layout.setSpacing(4)
+        self.bib_files_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         bff_layout.addLayout(self.bib_files_layout)
+        bff_layout.addStretch(1)
 
         ts_layout.addWidget(self.bib_files_frame)
 
@@ -695,7 +856,29 @@ class LabRightView(QWidget):
         self.mv_table.setColumnCount(4)
         self.mv_table.setHorizontalHeaderLabels(["Fecha", "Tipo", "Cantidad", "Detalles / Motivo"])
         self.mv_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.mv_table.setStyleSheet("QTableWidget { background-color: white; border: 1px solid #CCC; }")
+        self.mv_table.setStyleSheet("""
+            QTableWidget {
+                background-color: rgba(255, 255, 255, 0.9);
+                border: 1px solid #D0C070;
+                border-radius: 6px;
+                gridline-color: #E5D595;
+                color: #111;
+            }
+            QTableWidget::item {
+                color: #111;
+            }
+            QHeaderView::section {
+                background-color: #E5D595 !important;
+                color: #5C4033 !important;
+                font-weight: bold !important;
+                border: 1px solid #D0C070 !important;
+                padding: 4px;
+            }
+            QTableCornerButton::section {
+                background-color: #E5D595 !important;
+                border: 1px solid #D0C070 !important;
+            }
+        """)
         mv_layout.addWidget(self.mv_table, 1)
 
         self.info_stack.addWidget(self.movements_page)
@@ -967,23 +1150,33 @@ class LabRightView(QWidget):
         self.instrument_records_container.open_pdf_doc_requested.connect(self.open_pdf_doc_requested.emit)
         self.stack.addWidget(self.instrument_records_container)
 
+        # 3. Contenedor de Pruebas y Testeos de Componentes (Modo Pruebas)
+        self.component_tests_widget = ComponentTestsRightWidget()
+        self.stack.addWidget(self.component_tests_widget)
+
         layout.addWidget(self.stack, 1)
 
     def _on_open_records_clicked(self):
         if self.current_item and self.module_type == 'instruments':
             self.open_instrument_records_requested.emit(self.current_item)
 
+    def _on_component_tests_clicked(self):
+        if self.current_item and self.module_type == 'components':
+            self.open_component_tests_requested.emit(self.current_item)
+
     def _toggle_movements_view(self):
         icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
         if self.info_stack.currentIndex() == 0:
             self.info_stack.setCurrentIndex(1)
-            self.btn_toggle_view.setText("Ver Ficha")
-            self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'document.svg'), color_hex="#333333", size=16))
+            self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'document.svg'), color_hex="#FFFFFF", size=16))
+            self.btn_toggle_view.setStyleSheet("QPushButton { border: 1px solid #0D47A1; background: #1976D2; color: #FFFFFF; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #1565C0; }")
+            self.btn_toggle_view.setToolTip("Volver a la ficha del componente")
             self._refresh_movements_table()
         else:
             self.info_stack.setCurrentIndex(0)
-            self.btn_toggle_view.setText("Movimientos")
-            self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#333333", size=16))
+            self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#0D47A1", size=16))
+            self.btn_toggle_view.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
+            self.btn_toggle_view.setToolTip("Ver historial de ingresos y egresos de stock (Movimientos)")
 
     def _refresh_movements_table(self):
         self.mv_table.setRowCount(0)
@@ -1010,6 +1203,12 @@ class LabRightView(QWidget):
             item_qty.setForeground(QColor("#2e7d32" if is_ingreso else "#c62828"))
             item_qty.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
             self.mv_table.setItem(i, 2, item_qty)
+
+            # Detalles / Motivo
+            notes_txt = mv.get('notes') or mv.get('reason') or mv.get('details') or ''
+            item_notes = QTableWidgetItem(str(notes_txt))
+            item_notes.setForeground(QColor("#111111"))
+            self.mv_table.setItem(i, 3, item_notes)
             
     def _on_single_page_clicked(self):
         if self.current_item:
@@ -1101,8 +1300,8 @@ class LabRightView(QWidget):
             if self.info_stack.currentIndex() != 0:
                 icons_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'resources', 'icons')
                 self.info_stack.setCurrentIndex(0)
-                self.btn_toggle_view.setText("Movimientos")
-                self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#333333", size=16))
+                self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#0D47A1", size=16))
+                self.btn_toggle_view.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
             self._showing_pinout = not self._showing_pinout
             self._update_preview_display()
 
@@ -1125,6 +1324,7 @@ class LabRightView(QWidget):
             self.btn_single_page.setVisible(False)
             self.btn_pinout.setVisible(False)
             self.btn_toggle_view.setVisible(False)
+            self.btn_component_tests.setVisible(False)
             self.btn_records.setVisible(False)
             return
 
@@ -1132,9 +1332,10 @@ class LabRightView(QWidget):
         self.btn_pinout.setVisible(module_type == 'components')
         self.stack.setCurrentIndex(1)
         self.info_stack.setCurrentIndex(0)
-        self.btn_toggle_view.setText("Movimientos")
-        self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#333333", size=16))
+        self.btn_toggle_view.setIcon(get_themed_svg_icon(os.path.join(icons_dir, 'history.svg'), color_hex="#0D47A1", size=16))
+        self.btn_toggle_view.setStyleSheet("QPushButton { border: 1px solid #1976D2; background: #E3F2FD; color: #0D47A1; padding: 4px; border-radius: 4px; } QPushButton:hover { background-color: #BBDEFB; }")
         self.btn_toggle_view.setVisible(module_type in ('components', 'supplies'))
+        self.btn_component_tests.setVisible(module_type == 'components')
         self.btn_records.setVisible(module_type == 'instruments')
         
         if module_type in ('analysis', 'projects'):
@@ -1161,14 +1362,30 @@ class LabRightView(QWidget):
             currency = getattr(settings.general, 'cost_currency', 'CLP')
             
             stock = item.get('stock_quantity', 0)
+            extra_stock = get_extra_storages_stock(item)
+            total_stock = stock + extra_stock
             cost = item.get('cost_value', 0.0)
-            total = stock * cost
+            total = total_stock * cost
             
             txt = f"<h3 style='margin:0; color:#8A2BE2;'>{item.get('name')}</h3>"
             txt += f"<b>Tipo:</b> {item.get('type')}<br>"
             txt += f"<b>Categoría/Encapsulado:</b> {item.get('category')}<br>"
-            txt += f"<b>Lugar de Almacenado:</b> {item.get('storage_location')}<br>"
-            txt += f"<b>Cantidad en Stock:</b> <b>{stock}</b> unidades<br>"
+            extra_storages = [s for s in item.get('extra_storages', []) if isinstance(s, dict)]
+            main_cond = item.get('condition', 'Nuevo (Sin uso)')
+            main_loc = item.get('storage_location') or 'Sin definir'
+            main_tst = 'Sí' if item.get('tested', True) else 'No'
+            if not extra_storages:
+                txt += f"<b>Almacenamiento ({main_cond}):</b> {main_loc} — <b>{stock}</b> uds. (Testeado: <b>{main_tst}</b>)<br>"
+            else:
+                txt += "<b>Almacenamientos:</b><br>"
+                txt += f"&nbsp;&nbsp;• <i>{main_cond}</i> — {main_loc}: <b>{stock}</b> uds. (Testeado: <b>{main_tst}</b>)<br>"
+                for st in extra_storages:
+                    lbl_s = st.get('label', 'Almacenamiento')
+                    loc_s = st.get('location', 'Sin ubicación')
+                    qty_s = max(0, int(st.get('quantity', 0)))
+                    tst_s = "Sí" if st.get('tested', True) else "No"
+                    txt += f"&nbsp;&nbsp;• <i>{lbl_s}</i> — {loc_s}: <b>{qty_s}</b> uds. (Testeado: <b>{tst_s}</b>)<br>"
+            txt += f"<b>Cantidad Total en Stock:</b> <b>{total_stock}</b> unidades<br>"
             txt += f"<b>Stock Mínimo:</b> {item.get('min_stock_quantity', 0)} unidades<br>"
             txt += f"<b>Costo Unitario:</b> {cost:.2f} {currency}<br>"
             txt += f"<b>Valor Total de Stock:</b> <span style='font-weight: bold; color: #1565C0;'>{total:.2f} {currency}</span><br>"
@@ -2326,6 +2543,7 @@ class LaboratorioPlugin(PluginBase):
         self._left_page.pagination_changed.connect(self._on_left_page_pagination_changed)
         self._left_page.instrument_nav.back_requested.connect(self._on_close_instrument_records)
         self._left_page.instrument_nav.section_changed.connect(self._on_instrument_section_changed)
+        self._left_page.component_tests_back_requested.connect(self._on_close_component_tests)
         
         self._right_page.item_updated.connect(self._on_item_updated)
         self._right_page.add_calculation_requested.connect(self._on_add_calculation)
@@ -2333,10 +2551,16 @@ class LaboratorioPlugin(PluginBase):
         self._right_page.open_single_page_requested.connect(self._on_open_single_page)
         self._right_page.open_single_page_right_requested.connect(self._on_open_right_single_page)
         self._right_page.open_instrument_records_requested.connect(self._on_open_instrument_records)
+        self._right_page.open_component_tests_requested.connect(self._on_open_component_tests)
         self._right_page.open_pdf_doc_requested.connect(self._on_open_pdf_doc)
         self._right_page.instrument_records_container.single_page_requested.connect(self._on_toggle_specs_single_page)
         self._right_page.instrument_records_container.open_structure_editor_requested.connect(self._on_open_structure_editor)
         self._right_page.instrument_records_container.open_guide_runner_requested.connect(self._on_open_guide_runner)
+        self._right_page.component_tests_widget.component_modified.connect(self._on_component_test_modified)
+        self._right_page.component_tests_widget.open_procedure_requested.connect(self._on_open_component_procedure)
+        self._right_page.component_tests_widget.open_table_editor_requested.connect(self._on_open_component_table_editor)
+        self._right_page.component_tests_widget.open_test_execution_requested.connect(self._on_open_component_test_execution)
+        self._right_page.component_tests_widget.open_result_detail_requested.connect(self._on_open_component_result_detail)
         self._right_page.item_loaded.connect(lambda it, mt: self.pdf_export_state_changed.emit(self.supports_pdf_export()))
 
     def get_total_pages(self) -> int:
@@ -2364,6 +2588,7 @@ class LaboratorioPlugin(PluginBase):
         self.page_changed.emit(page, total)
 
     def _on_module_changed(self, module_name: str):
+        self._left_page.hide_component_sheet()
         if self._left_page.stack.currentIndex() == 2:
             self._left_page.hdr_frame.setVisible(True)
             self._left_page.stack.setCurrentIndex(0)
@@ -2697,6 +2922,111 @@ class LaboratorioPlugin(PluginBase):
     def _on_instrument_section_changed(self, section_id: str):
         self._right_page.instrument_records_container.show_section(section_id)
 
+    def _on_open_component_tests(self, item: dict):
+        if not item:
+            return
+        # Trasladar la ficha del componente a la página izquierda
+        detail_html = self._right_page.lbl_detail_text.text()
+        pix = getattr(self._right_page, '_component_pixmap', None)
+        self._left_page.show_component_sheet(item, detail_html, pix)
+
+        # Mostrar Pruebas de Componente en la página derecha (con botón Volver a la izquierda)
+        self._right_page.lbl_title.setText(f"Pruebas de Componente: {item.get('name', '')}")
+        self._right_page.btn_single_page.setVisible(False)
+        self._right_page.btn_pinout.setVisible(False)
+        self._right_page.btn_toggle_view.setVisible(False)
+        self._right_page.btn_component_tests.setVisible(False)
+        self._right_page.component_tests_widget.set_component(
+            item, getattr(self, 'agenda_path', ''), self._data
+        )
+        self._right_page.stack.setCurrentIndex(3)
+
+    def _on_close_component_tests(self):
+        self._left_page.hide_component_sheet()
+        if self._right_page.current_item and self.active_module == 'components':
+            self._right_page.set_item(
+                self._right_page.current_item, 'components', getattr(self, 'agenda_path', None)
+            )
+        else:
+            self._right_page.stack.setCurrentIndex(0)
+
+    def _on_component_test_modified(self, item: dict):
+        self._is_modified = True
+        if getattr(self, 'agenda_path', None):
+            self.save_data(self.agenda_path)
+
+    def _mount_component_test_subview(self, editor: QWidget, has_saved_signal: bool = True):
+        while self._left_page.editor_layout.count():
+            child = self._left_page.editor_layout.takeAt(0)
+            if child and child.widget():
+                child.widget().deleteLater()
+
+        def _close_sub():
+            self._left_page.hdr_frame.setVisible(True)
+            self._left_page.stack.setCurrentIndex(3)
+            while self._left_page.editor_layout.count():
+                child = self._left_page.editor_layout.takeAt(0)
+                if child and child.widget():
+                    child.widget().deleteLater()
+            if self._right_page.component_tests_widget._showing_results:
+                self._right_page.component_tests_widget._refresh_results()
+            else:
+                self._right_page.component_tests_widget._refresh_items()
+            self.single_page_requested.emit(False)
+
+        def _on_save_sub():
+            self._is_modified = True
+            if getattr(self, 'agenda_path', None):
+                self.save_data(self.agenda_path)
+            if self._right_page.component_tests_widget._showing_results:
+                self._right_page.component_tests_widget._refresh_results()
+            else:
+                self._right_page.component_tests_widget._refresh_items()
+
+        editor.close_requested.connect(_close_sub)
+        if has_saved_signal and hasattr(editor, 'saved'):
+            editor.saved.connect(_on_save_sub)
+
+        self._left_page.hdr_frame.setVisible(False)
+        self._left_page.editor_layout.addWidget(editor)
+        self._left_page.stack.setCurrentIndex(1)
+        self.single_page_requested.emit(True)
+
+    def _on_open_component_procedure(self, test_item: dict, component: dict):
+        if not getattr(self, 'agenda_path', None) or not component:
+            return
+        editor = ComponentProcedureWidget(
+            test_item, component, self.agenda_path, parent=self._left_page.editor_container
+        )
+        self._mount_component_test_subview(editor, has_saved_signal=True)
+
+    def _on_open_component_table_editor(self, test_item: dict, component: dict):
+        if not component:
+            return
+        editor = ParameterTableEditorWidget(
+            test_item, component, getattr(self, 'agenda_path', ''), lab_data=self._data,
+            parent=self._left_page.editor_container
+        )
+        self._mount_component_test_subview(editor, has_saved_signal=True)
+
+    def _on_open_component_test_execution(self, test_item: dict, component: dict):
+        if not component:
+            return
+        editor = TestExecutionWidget(
+            test_item, component, getattr(self, 'agenda_path', ''),
+            parent=self._left_page.editor_container
+        )
+        self._mount_component_test_subview(editor, has_saved_signal=True)
+
+    def _on_open_component_result_detail(self, result_data: dict, component: dict):
+        if not component:
+            return
+        editor = TestResultDetailWidget(
+            result_data, component, agenda_path=getattr(self, 'agenda_path', ''),
+            parent=self._left_page.editor_container
+        )
+        self._mount_component_test_subview(editor, has_saved_signal=False)
+
     def _on_toggle_specs_single_page(self, enable: bool):
         if enable:
             if not getattr(self, 'agenda_path', None) or not self._right_page.instrument_records_container.item:
@@ -2968,11 +3298,10 @@ class LaboratorioPlugin(PluginBase):
             if not component:
                 return
 
-            # Obtener datasheets asociados al componente en Biblioteca
+            # Obtener todos los documentos/datasheets asociados al componente en Biblioteca
             all_docs = get_component_datasheets_and_docs(component, agenda_p)
-            pdf_datasheets = [(name, path) for name, dtype, path in all_docs if path.lower().endswith('.pdf')]
 
-            dlg = ComponentPDFExportDialog(component, pdf_datasheets, parent_widget)
+            dlg = ComponentPDFExportDialog(component, all_docs, parent_widget)
             if not dlg.exec():
                 return
 
@@ -3192,7 +3521,10 @@ class LaboratorioPlugin(PluginBase):
             else:
                 for k, v in DEFAULT_LISTS.items():
                     if k not in self._data['lists']:
-                        self._data['lists'][k] = v
+                        self._data['lists'][k] = list(v)
+                conds = self._data['lists'].get('component_conditions', [])
+                if "Fake" not in conds and set(conds) == {"Nuevo (Sin uso)", "Reciclado / Desoldado", "Usado (Buen estado)"}:
+                    conds.append("Fake")
             if 'checklists' not in self._data:
                 self._data['checklists'] = []
         else:

@@ -4,6 +4,32 @@ Bitácora de desarrollo y control de versiones del proyecto **Vito Organizer**.
 
 ---
 
+## v.2.15 — Diciembre 2026
+
+### Almacenamientos Integrados y Control de Stock Múltiple en Componentes y Bodega
+* **Herramienta Integrada de Almacenamientos en Componentes (`ComponentDialog`, `ExtraStorageDialog` y `StoragesManagerDialog` en `plugins/laboratorio/dialogs.py`):** Unificación del almacenamiento principal (con su condición *Nuevo / Usado*, ubicación, stock actual de solo lectura y estado **Testeado: Sí / No**) junto con múltiples almacenamientos adicionales (*Reciclado / Recuperado*, *Nuevo (Reserva)*, *Taller*, etc.) dentro de una sola tabla integrada. El stock no es editable desde esta herramienta; muestra únicamente la existencia actual y se modifica exclusivamente desde **Bodega**.
+* **Visualización en Ficha Derecha y Lista de Laboratorio (`plugins/laboratorio/plugin.py`):** La lista de componentes y la ficha de la página derecha muestran el almacenamiento principal, el desglose de todos los almacenamientos adicionales (incluyendo si están testeados `Sí / No`), la existencia total acumulada y su valoración total, además de incluir las ubicaciones adicionales en la búsqueda.
+* **Edición de Almacenamientos y Movimientos en Bodega (`plugins/bodega/plugin.py` y `MovementDialog`):** Bodega suma automáticamente la existencia de los almacenamientos adicionales en todas sus vistas (*Stock*, *Saldos*, *Costos* y *Consolidado*), incorpora el botón **Editar Almacenamientos** para modificar ubicaciones, condiciones o estado de prueba directamente desde Bodega, y permite elegir en **Registrar Ingreso / Retiro** si el movimiento afecta al almacenamiento **Principal** o a un **Almacenamiento Adicional** específico.
+
+### Nueva Categoría "Otros Proyectos" en Biblioteca (`plugins/biblioteca/`)
+* **Categoría y Carpeta Dedicada (`Otros_Proyectos`):** Se añadió la categoría **Otros Proyectos** en la barra lateral de Biblioteca (`BibliotecaSidebar`), en el diálogo de creación/edición de documentos (`DocumentDialog`) y en el mapeo de almacenamiento automático (`biblioteca/Otros_Proyectos/` con prefijo `proj`), además de su compatibilidad en el visor de documentos vinculados de Laboratorio y Retro (`LibraryDocViewerWidget`).
+
+### Herramienta de Pruebas y Testeos de Componentes (`tools/component_testing.py` y `plugins/laboratorio/plugin.py`)
+* **Botones Compactos SVG en Cabecera de Ficha:** El botón de **Movimientos** (`btn_toggle_view`) pasó a ser un botón compacto de solo ícono (`28×26 px`) acorde a los botones de pantalla y pinout, añadiendo a su lado el nuevo botón de **Pruebas y Testeos** con ícono SVG dedicado (`resources/icons/test_probe.svg`).
+* **Vista Dividida de Pruebas de Componente:** Al pulsar el botón de **Pruebas y Testeos**, la ficha del componente se traslada a la página izquierda (con botón **Volver** para regresar al listado normal) y la página derecha muestra el panel **Pruebas de Componente** (estilo Proyectos) con botón **+ Agregar Elemento** y **Resultados**.
+* **5 Módulos de Prueba Integrados:**
+  * **Procedimiento y Texto:** Usa el editor enriquecido `WordDocumentProcessorWidget` guardado en la carpeta del componente (`laboratorio/componentes/<id>_<nombre>/tests/<id>/`).
+  * **Medidor y Tabla Laboratorio:** Editores de tabla (`Parámetro`, `Valor`, `Unidad`) vinculados a Instrumentos/Herramientas o tablas personalizadas guardadas en JSON.
+  * **Prueba Instrumento y Prueba de Laboratorio:** Ejecución de mediciones sobre las tablas creadas registrando resultado **Pasa / Se Rechaza (No Pasa)** en JSON.
+  * **Vista de Resultados y Exportación PDF:** Listado cronológico de todas las mediciones realizadas con detalle de valores y exportación directa a informe PDF (`export_test_result_pdf`).
+
+### Sincronización en la Nube, Samba y NFS (`core/cloud_sync.py` y `core/connectivity.py`)
+* **Nueva Pestaña `Nube / Cloud` en Conectividad (`ConnectivityDialog`):** Incorporación de sincronización en la nube con soporte nativo **WebDAV (ownCloud / Nextcloud / Box)** mediante URL, usuario y contraseña (creando automáticamente la carpeta remota si no existe), **Dropbox API v2**, **rclone**, **Carpeta Sincronizada Local** para **Google Drive, OneDrive, Dropbox, MEGA, iCloud y Box**, además de soporte para servidores de red **Samba (SMB / Red Local)** (`SambaClient` mediante recurso UNC `//servidor/recurso` con `smbclient` o punto de montaje CIFS/GVFS) y **NFS (Network File System)** (`NFSClient` mediante punto de montaje local o exportación NFS en `/proc/mounts`).
+* **Subida Inicial, Descarga en Otro Equipo y Sincronización Manual/Automática:** Botones dedicados para **Probar Conexión / Crear Carpeta**, **Subir Todo (Inicial)**, **Descargar Todo (Otro Equipo)** (permite descargar y abrir la agenda en un equipo nuevo sin agenda previa) y **Sincronizar Modificados (Bidireccional)**, además de **sincronización automática en segundo plano** configurable por intervalo en minutos (`init_cloud_auto_sync` en `core/main_window.py`).
+* **Documentación de Conectividad e Íconos SVG (`core/help_dialogs.py` y `docs/ARQUITECTURA_CONECTIVIDAD.md`):** Se añadieron las instrucciones completas de uso en `InstructionsDialog` (LAN, Nube Multi-Proveedor, Samba y NFS), se incorporó el documento técnico `docs/ARQUITECTURA_CONECTIVIDAD.md` al visor de *Información Técnica* (`InformationDialog`) y se reemplazaron los emojis residuales por íconos SVG tintados (`get_themed_svg_icon`).
+
+---
+
 ## v.2.14 — Noviembre 2026
 
 ### Nuevo Procesador de Documentos Tipo MS Word / LibreOffice Writer (Laboratorio y Documentos Doki)

@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 from plugins.plugin_base import PluginBase
 from data.data_store import DataStore
 from plugins.bodega.dialogs import MovementDialog, BodegaSettingsDialog
+from plugins.laboratorio.dialogs import get_extra_storages_stock, get_total_component_stock, StoragesManagerDialog
 
 class BodegaLeftView(QWidget):
     """Página izquierda: Lista consolidada de inventario (Componentes e Insumos)."""
@@ -229,7 +230,7 @@ class BodegaLeftView(QWidget):
         filtered_items = []
         for item, type_str in self.items:
             name = item.get('name', '')
-            stock = item.get('stock_quantity', 0)
+            stock = get_total_component_stock(item) if type_str == 'components' else item.get('stock_quantity', 0)
             min_stock = item.get('min_stock_quantity', 0)
             is_low = stock <= min_stock
 
@@ -237,7 +238,16 @@ class BodegaLeftView(QWidget):
                 continue
 
             if self.search_query:
-                if self.search_query not in name.lower() and self.search_query not in type_str.lower():
+                extra_locs = " ".join(
+                    f"{s.get('label', '')} {s.get('location', '')}"
+                    for s in item.get('extra_storages', []) if isinstance(s, dict)
+                ).lower()
+                if (
+                    self.search_query not in name.lower()
+                    and self.search_query not in type_str.lower()
+                    and self.search_query not in item.get('storage_location', '').lower()
+                    and self.search_query not in extra_locs
+                ):
                     continue
             
             filtered_items.append((item, type_str))
@@ -263,7 +273,7 @@ class BodegaLeftView(QWidget):
 
         for item, type_str in page_items:
             name = item.get('name', '')
-            stock = item.get('stock_quantity', 0)
+            stock = get_total_component_stock(item) if type_str == 'components' else item.get('stock_quantity', 0)
             min_stock = item.get('min_stock_quantity', 0)
             is_low = stock <= min_stock
 
@@ -305,6 +315,10 @@ class BodegaLeftView(QWidget):
                 self.table.setItem(row_idx, 3, QTableWidgetItem(unit_str))
                 # Ubicación
                 loc_str = item.get('storage_location', 'No definido')
+                extra_list = [s for s in item.get('extra_storages', []) if isinstance(s, dict)]
+                if type_str == 'components' and extra_list:
+                    extra_locs_txt = ", ".join(f"{s.get('location', '')} ({s.get('quantity', 0)})" for s in extra_list)
+                    loc_str = f"{loc_str} | {extra_locs_txt}"
                 self.table.setItem(row_idx, 4, QTableWidgetItem(loc_str))
 
             elif view == 'costos':
@@ -338,7 +352,7 @@ class BodegaLeftView(QWidget):
         low_stock_items = []
 
         for item, type_str in self.items:
-            stock = item.get('stock_quantity', 0)
+            stock = get_total_component_stock(item) if type_str == 'components' else item.get('stock_quantity', 0)
             cost = item.get('cost_value', 0.0)
             min_stock = item.get('min_stock_quantity', 0)
             
@@ -495,6 +509,12 @@ class BodegaRightView(QWidget):
         self.btn_egreso.clicked.connect(self._on_egreso)
         btn_layout.addWidget(self.btn_egreso)
 
+        self.btn_edit_storages = QPushButton(" Editar Almacenamientos")
+        self.btn_edit_storages.setIcon(QIcon(os.path.join(icons_dir, 'location.svg')))
+        self.btn_edit_storages.setStyleSheet("QPushButton { background-color: #1976D2; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; } QPushButton:hover { background-color: #1565C0; }")
+        self.btn_edit_storages.clicked.connect(self._on_edit_storages)
+        btn_layout.addWidget(self.btn_edit_storages)
+
         cf_layout.addLayout(btn_layout)
         det_layout.addWidget(self.card_frame)
 
@@ -512,7 +532,29 @@ class BodegaRightView(QWidget):
         self.mv_table.setColumnCount(4)
         self.mv_table.setHorizontalHeaderLabels(["Fecha", "Tipo", "Cant.", "Detalles / Motivo"])
         self.mv_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.mv_table.setStyleSheet("QTableWidget { background-color: white; border: 1px solid #CCC; }")
+        self.mv_table.setStyleSheet("""
+            QTableWidget {
+                background-color: rgba(255, 255, 255, 0.9);
+                border: 1px solid #D0C070;
+                border-radius: 6px;
+                gridline-color: #E5D595;
+                color: #111;
+            }
+            QTableWidget::item {
+                color: #111;
+            }
+            QHeaderView::section {
+                background-color: #E5D595 !important;
+                color: #5C4033 !important;
+                font-weight: bold !important;
+                border: 1px solid #D0C070 !important;
+                padding: 4px;
+            }
+            QTableCornerButton::section {
+                background-color: #E5D595 !important;
+                border: 1px solid #D0C070 !important;
+            }
+        """)
         mvf_layout.addWidget(self.mv_table, 1)
 
         det_layout.addWidget(self.mv_frame, 1)
@@ -539,7 +581,9 @@ class BodegaRightView(QWidget):
         currency = getattr(settings.general, 'cost_currency', 'CLP')
         self.spin_cost.setSuffix(f" {currency}")
         
-        stock = item.get('stock_quantity', 0)
+        base_stock = item.get('stock_quantity', 0)
+        extra_stock = get_extra_storages_stock(item) if type_str == 'components' else 0
+        stock = base_stock + extra_stock
         min_stock = item.get('min_stock_quantity', 0)
         cost = item.get('cost_value', 0.0)
         total = stock * cost
@@ -550,11 +594,23 @@ class BodegaRightView(QWidget):
 
         txt = f"<h3 style='margin:0; color:#D2691E;'>{item.get('name')}</h3>"
         txt += f"<b>Tipo de elemento:</b> {'Componente Electrónico' if type_str == 'components' else 'Insumo de Taller'}<br>"
-        txt += f"<b>Stock Disponible:</b> <span style='font-size: 14px; font-weight: bold; color: {'#D32F2F' if is_low else '#2E7D32'};'>{stock} {unit}</span><br>"
+        txt += f"<b>Existencia Total Disponible:</b> <span style='font-size: 14px; font-weight: bold; color: {'#D32F2F' if is_low else '#2E7D32'};'>{stock} {unit}</span><br>"
         txt += f"<b>Stock Mínimo (Límite):</b> {min_stock} {unit}<br>"
         txt += f"<b>Costo Unitario:</b> {cost:.2f} {currency}<br>"
         txt += f"<b>Valor Total de Stock:</b> <span style='font-weight: bold; color: #1565C0;'>{total:.2f} {currency}</span><br>"
-        txt += f"<b>Lugar de Almacenamiento:</b> {item.get('storage_location', 'No definido')}<br>"
+        extra_storages = [s for s in item.get('extra_storages', []) if isinstance(s, dict)] if type_str == 'components' else []
+        main_cond = item.get('condition', 'Nuevo (Sin uso)')
+        main_loc = item.get('storage_location', 'No definido') or 'Sin definir'
+        main_tst = 'Sí' if item.get('tested', True) else 'No'
+        if not extra_storages:
+            txt += f"<b>Almacenamiento ({main_cond}):</b> {main_loc} (<b>{base_stock}</b> {unit}, Testeado: <b>{main_tst}</b>)<br>"
+        else:
+            txt += "<b>Almacenamientos:</b><br>"
+            txt += f"&nbsp;&nbsp;• <i>{main_cond}</i> — {main_loc}: <b>{base_stock}</b> {unit} (Testeado: <b>{main_tst}</b>)<br>"
+            for st in extra_storages:
+                tst = "Sí" if st.get('tested', True) else "No"
+                txt += f"&nbsp;&nbsp;• <i>{st.get('label', 'Almacenamiento')}</i> — {st.get('location', '')}: <b>{max(0, int(st.get('quantity', 0)))}</b> {unit} (Testeado: <b>{tst}</b>)<br>"
+        self.btn_edit_storages.setVisible(type_str == 'components')
         self.lbl_item_info.setText(txt)
 
         self._refresh_movements()
@@ -598,15 +654,30 @@ class BodegaRightView(QWidget):
 
     def _register_movement(self, is_egreso: bool):
         if not self.current_item: return
-        dlg = MovementDialog(self.current_item.get('name'), self.current_item.get('stock_quantity', 0), is_egreso, self.current_item.get('cost_value', 0.0), self)
+        extra = self.current_item.get('extra_storages', []) if self.type_str == 'components' else []
+        dlg = MovementDialog(
+            self.current_item.get('name'),
+            self.current_item.get('stock_quantity', 0),
+            is_egreso,
+            self.current_item.get('cost_value', 0.0),
+            self,
+            extra_storages=extra
+        )
         if dlg.exec() and dlg.movement_data:
             mv = dlg.movement_data
             qty = mv.get('quantity', 0)
-            if mv.get('type') == 'egreso':
-                self.current_item['stock_quantity'] -= qty
+            s_idx = mv.get('storage_index', -1)
+            if s_idx >= 0 and s_idx < len(extra):
+                cur_q = max(0, int(extra[s_idx].get('quantity', 0)))
+                extra[s_idx]['quantity'] = max(0, cur_q - qty) if mv.get('type') == 'egreso' else (cur_q + qty)
+                if mv.get('type') != 'egreso' and mv.get('cost_value', 0.0) > 0:
+                    self.current_item['cost_value'] = mv.get('cost_value', 0.0)
             else:
-                self.current_item['stock_quantity'] += qty
-                self.current_item['cost_value'] = mv.get('cost_value', 0.0)
+                if mv.get('type') == 'egreso':
+                    self.current_item['stock_quantity'] -= qty
+                else:
+                    self.current_item['stock_quantity'] += qty
+                    self.current_item['cost_value'] = mv.get('cost_value', 0.0)
 
             self.current_item.setdefault('movements', []).append(mv)
             self.movement_registered.emit()
@@ -617,6 +688,28 @@ class BodegaRightView(QWidget):
         self.current_item['cost_value'] = self.spin_cost.value()
         self.card_updated.emit()
         self.set_item(self.current_item, self.type_str)
+
+    def _on_edit_storages(self):
+        if not self.current_item or self.type_str != 'components':
+            return
+        conds = None
+        try:
+            from plugins.laboratorio.plugin import DEFAULT_LISTS
+            conds = list(DEFAULT_LISTS.get('component_conditions', []))
+            parent_plug = getattr(self, 'plugin_ref', None)
+            agenda_path = getattr(parent_plug, 'agenda_path', None) if parent_plug else None
+            if agenda_path:
+                lab_data = DataStore.load(DataStore.get_plugin_data_path(agenda_path, 'laboratorio'))
+                if isinstance(lab_data, dict):
+                    lab_conds = lab_data.get('lists', {}).get('component_conditions')
+                    if lab_conds:
+                        conds = list(lab_conds)
+        except Exception:
+            pass
+        dlg = StoragesManagerDialog(self.current_item, conditions=conds, parent=self)
+        if dlg.exec():
+            self.card_updated.emit()
+            self.set_item(self.current_item, self.type_str)
 
 
 class BodegaSidebar(QWidget):
