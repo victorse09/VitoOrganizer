@@ -6,10 +6,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-2.14-blue.svg" alt="Versión 2.14">
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-2.15-blue.svg" alt="Versión 2.15">
   <img src="https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg" alt="Python 3">
   <img src="https://img.shields.io/badge/GUI-PyQt6-green.svg" alt="PyQt6">
-  <img src="https://img.shields.io/badge/Plataforma-Linux-orange.svg" alt="Linux">
+  <img src="https://img.shields.io/badge/Plataforma-Linux%20%7C%20Windows-orange.svg" alt="Linux y Windows">
   <img src="https://img.shields.io/badge/Licencia-MIT-green.svg" alt="Licencia MIT">
 </p>
 
@@ -89,7 +89,29 @@ Catálogo documental organizado por categorías (datasheets, manuales, revistas,
 
 ## 🚀 Instalación y Ejecución
 
-### Requisitos del Sistema (Linux)
+### 🪟 Windows (Desde GitHub Releases — Recomendado)
+
+Descarga el archivo que prefieras desde la sección de [Releases en GitHub](https://github.com/victorse09/VitoOrganizer/releases):
+
+1. **Instalador y Actualizador (`VitoOrganizer_Setup_v2.15_Windows_x64.exe`) — Recomendado:**
+   - Ejecuta el asistente de instalación para instalar **Vito Organizer** con accesos directos en el Menú Inicio y Escritorio.
+   - En futuras versiones, basta con ejecutar el nuevo `Setup` para **actualizar la aplicación automáticamente** conservando tus agendas y configuraciones.
+2. **Ejecutable Portable Único (`VitoOrganizer_v2.15_Windows_x64.exe`):**
+   - No requiere instalación: haz doble clic directamente sobre el archivo para abrir la aplicación.
+3. **Paquete Portable Comprimido (`VitoOrganizer_Windows_x64.zip`):**
+   - Descomprime la carpeta en cualquier ubicación y ejecuta `VitoOrganizer.exe`.
+
+> **Nota para Windows:** Si Windows SmartScreen muestra un aviso la primera vez al ser una aplicación independiente, haz clic en **"Más información"** y luego en **"Ejecutar de todas formas"**.
+
+#### Ejecutar en Windows desde el Código Fuente
+```powershell
+git clone https://github.com/victorse09/VitoOrganizer.git
+cd VitoOrganizer
+pip install PyQt6 fpdf2 pymupdf requests pillow markdown
+python main.py
+```
+
+### 🐧 Linux (Requisitos y Ejecución desde Código Fuente)
 - Python 3.10 o superior
 - PyQt6 y PyQt6-Svg
 - PyMuPDF (`fitz`) para el visor de documentos
@@ -98,10 +120,8 @@ Catálogo documental organizado por categorías (datasheets, manuales, revistas,
 # En Debian / Ubuntu / Linux Mint:
 sudo apt update
 sudo apt install python3 python3-pyqt6 python3-pyqt6.qtsvg fonts-noto-color-emoji fonts-dejavu-core
-pip install pymupdf
+pip install pymupdf fpdf2 requests pillow markdown
 ```
-
-### Ejecutar desde el Código Fuente
 
 1. Clona el repositorio:
    ```bash
@@ -116,9 +136,10 @@ pip install pymupdf
 
 ---
 
-## 📦 Paquetes de Instalación (.deb y Flatpak)
+## 📦 Paquetes de Instalación (.deb, Flatpak y Windows)
 
-El proyecto incluye un script de empaquetado automático para generar instaladores listos para distribuir:
+### Linux (`.deb` y `.flatpak`)
+Puedes descargar los paquetes listos desde [Releases en GitHub](https://github.com/victorse09/VitoOrganizer/releases) o construirlos localmente:
 
 ```bash
 # Construir paquetes .deb y .flatpak:
@@ -126,18 +147,21 @@ El proyecto incluye un script de empaquetado automático para generar instalador
 ```
 
 Los instaladores resultantes se generarán en la carpeta `dist/`:
-- **Paquete Debian:** `dist/vitoorganizer_2.14.deb`
-- **Paquete Flatpak:** `dist/vitoorganizer_2.14.flatpak`
+- **Paquete Debian:** `dist/vitoorganizer_2.15.deb`
+- **Paquete Flatpak:** `dist/vitoorganizer_2.15.flatpak`
 
-Para instalar el paquete `.deb`:
+Para instalar o actualizar el paquete `.deb`:
 ```bash
-sudo apt install ./dist/vitoorganizer_2.14.deb
+sudo apt install ./vitoorganizer_2.15.deb
 ```
 
-Para instalar el paquete `.flatpak`:
+Para instalar o actualizar el paquete `.flatpak`:
 ```bash
-flatpak install --user ./dist/vitoorganizer_2.14.flatpak
+flatpak install --user ./vitoorganizer_2.15.flatpak
 ```
+
+### Windows (Constructor `.sh` + Inno Setup)
+El script `packaging/build_windows_installer.sh` (junto con `packaging/windows/VitoOrganizer.iss` y el workflow `.github/workflows/build_windows.yml`) automatiza la compilación del ejecutable `.exe` y del instalador/actualizador `VitoOrganizer_Setup_v2.15_Windows_x64.exe`.
 
 ---
 
@@ -164,7 +188,8 @@ VitoOrganizer/
 │   ├── bodega/         # Control de stock de componentes
 │   └── respaldos/      # Copias de seguridad
 ├── resources/          # Iconos SVG vectoriales, fuentes y texturas
-├── tools/              # Suite de editores (Word, Código, Flujo, STL, PCB, etc.), calculadora e IA
+├── tools/              # Suite de editores (Word, Código, Flujo, STL, PCB, Pruebas), calculadora e IA
+├── packaging/          # Scripts de instalador/actualizador Windows (Inno Setup + .sh)
 ├── main.py             # Punto de entrada de la aplicación
 └── build_packages.sh   # Script generador de paquetes (.deb / .flatpak)
 ```
